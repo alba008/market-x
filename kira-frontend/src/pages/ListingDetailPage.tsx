@@ -35,6 +35,7 @@ import VisibilityRoundedIcon from "@mui/icons-material/VisibilityRounded";
 
 import SurfaceCard from "../components/SurfaceCard";
 import InquiryDrawer from "../components/InquiryDrawer";
+import AdBanner from "../components/AdBanner";
 
 // ✅ GA4 tracking helper
 import { trackEvent } from "../analytics/ga";
@@ -954,6 +955,11 @@ export default function ListingDetailPage() {
               </CardContent>
             </SurfaceCard>
           </Box>
+        </Box>
+
+        {/* Advertisement below listing details */}
+        <Box sx={{ mt: { xs: 3, md: 5 }, mb: 2 }}>
+          <AdBanner />
         </Box>
 
         <InquiryDrawer

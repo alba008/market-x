@@ -27,7 +27,7 @@ export default function UnifiedMarketHero({ title, subtitle, query, onQueryChang
     return () => window.clearInterval(timer);
   }, [images.length, paused]);
   return (
-    <Box onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} sx={{ position: "relative", minHeight: { xs: compact ? 400 : 510, sm: compact ? 450 : 590, md: compact ? 530 : 690 }, display: "flex", alignItems: "center", bgcolor: "#1c1c1c", overflow: "hidden" }}>
+    <Box onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} sx={{ position: "relative", minHeight: { xs: compact ? 290 : 340, sm: compact ? 340 : 400, md: compact ? 390 : 470 }, display: "flex", alignItems: "center", bgcolor: "#1c1c1c", overflow: "hidden" }}>
       {images.map((image, index) => (
         <Box key={image} sx={{ position: "absolute", inset: 0, backgroundImage: `url("${image}")`, backgroundSize: "cover", backgroundRepeat: "no-repeat", backgroundPosition: { xs: "center 42%", sm: "center 45%", md: "center 50%" }, opacity: index === active ? 1 : 0, transition: "opacity 1100ms ease-in-out", transform: "scale(1.08)" }} />
       ))}

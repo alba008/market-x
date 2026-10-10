@@ -1,34 +1,171 @@
-import { useState } from "react";
-import { Box, Card, Typography } from "@mui/material";
+import { useRef } from "react";
+import { Box, Card, IconButton, Typography } from "@mui/material";
 import CategoryRoundedIcon from "@mui/icons-material/CategoryRounded";
+import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
+import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import { useNavigate } from "react-router-dom";
 
-type Category = { id: string; name: string; slug: string };
-const images: { match: RegExp; path: string; fallback: string }[] = [
-  { match: /vehicle|car|automotive|motor/i, path: "/categories/vehicles.jpg", fallback: "https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=720&q=80" },
-  { match: /machine|equipment|agricultur/i, path: "/categories/heavy-machines.jpg", fallback: "https://images.unsplash.com/photo-1531835551805-16d864c8d311?w=720&q=80" },
-  { match: /property|real.estate|housing/i, path: "/categories/realestate.jpg", fallback: "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=720&q=80" },
-  { match: /electronic|phone|computer/i, path: "/categories/electronics.jpg", fallback: "https://images.unsplash.com/photo-1498049794561-7780e7231661?w=720&q=80" },
-  { match: /job|service|business/i, path: "/categories/jobs.jpg", fallback: "https://images.unsplash.com/photo-1497366811353-6870744d04b2?w=720&q=80" },
-  { match: /fashion|clothing|retail/i, path: "/categories/fashion.jpg", fallback: "https://images.unsplash.com/photo-1483985988355-763728e1935b?w=720&q=80" },
-  { match: /mineral|gold|gem/i, path: "/categories/minerals.jpg", fallback: "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=720&q=80" },
+type Category = {
+  id: string;
+  name: string;
+  slug: string;
+};
+
+type CategoryImage = {
+  categorySlug: string;
+  imageUrl: string;
+};
+
+type Props = {
+  categories: Category[];
+  categoryImages?: CategoryImage[];
+};
+
+const fallbackImages: { match: RegExp; path: string }[] = [
+  { match: /vehicle|car|automotive|motor/i, path: "/categories/vehicles.jpg" },
+  { match: /machine|equipment|agricultur/i, path: "/categories/heavy-machines.jpg" },
+  { match: /property|real.estate|housing/i, path: "/categories/realestate.jpg" },
+  { match: /electronic|phone|computer/i, path: "/categories/electronics.jpg" },
+  { match: /job|service|business/i, path: "/categories/jobs.jpg" },
+  { match: /fashion|clothing|retail/i, path: "/categories/fashion.jpg" },
+  { match: /mineral|gold|gem/i, path: "/categories/minerals.jpg" },
 ];
-function Tile({ category }: { category: Category }) {
+
+export default function MarketCategoryTiles({
+  categories,
+  categoryImages = [],
+}: Props) {
   const navigate = useNavigate();
-  const match = images.find((item) => item.match.test(category.slug + " " + category.name));
-  const [url, setUrl] = useState(match?.path || "");
-  const [fallbackUsed, setFallbackUsed] = useState(false);
-  return <Card component="button" onClick={() => navigate(`/marketplace?category=${encodeURIComponent(category.slug)}`)} sx={{ p: 0, textAlign: "left", borderRadius: 2, width: "100%", minWidth: 0, overflow: "hidden", cursor: "pointer", border: "1px solid #e4e4e4", bgcolor: "white", font: "inherit", transition: "transform .2s", "&:hover": { transform: "translateY(-3px)" } }}>
-    <Box sx={{ height: { xs: 94, sm: 112, md: 125 }, bgcolor: "#ededed", position: "relative", display: "grid", placeItems: "center" }}>
-      <CategoryRoundedIcon sx={{ color: "#8a8a8a", fontSize: 35 }} />
-      {url && <Box component="img" src={url} alt={category.name} loading="lazy" onError={() => { if (!fallbackUsed && match?.fallback) { setUrl(match.fallback); setFallbackUsed(true); } else setUrl(""); }} sx={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />}
-    </Box>
-    <Box sx={{ p: { xs: 1, md: 1.4 } }}><Typography sx={{ fontSize: { xs: 12, md: 14 }, fontWeight: 800, color: "#171717", lineHeight: 1.3 }}>{category.name}</Typography></Box>
-  </Card>;
-}
-export default function MarketCategoryTiles({ categories }: { categories: Category[] }) {
+  const scroller = useRef<HTMLDivElement>(null);
+
+  function scroll(direction: number) {
+    scroller.current?.scrollBy({
+      left: direction * 440,
+      behavior: "smooth",
+    });
+  }
+
   if (!categories.length) return null;
-  return <Box sx={{ display: "grid", gridAutoFlow: { xs: "column", md: "row" }, gridAutoColumns: { xs: "minmax(140px,44%)", sm: "minmax(160px,30%)", md: "auto" }, gridTemplateColumns: { md: "repeat(5,minmax(0,1fr))" }, gap: { xs: 1.2, md: 2 }, overflowX: { xs: "auto", md: "visible" }, scrollSnapType: { xs: "x mandatory", md: "none" }, pb: { xs: 1.5, md: 0 }, scrollbarWidth: "thin" }}>
-    {categories.map((category) => <Box key={category.id} sx={{ scrollSnapAlign: "start" }}><Tile category={category} /></Box>)}
-  </Box>;
+
+  return (
+    <Box sx={{ position: "relative" }}>
+      <Box
+        sx={{
+          display: { xs: "none", md: "flex" },
+          justifyContent: "flex-end",
+          gap: 1,
+          mb: 1.5,
+        }}
+      >
+        <IconButton aria-label="Previous categories" onClick={() => scroll(-1)}>
+          <ChevronLeftRoundedIcon />
+        </IconButton>
+        <IconButton aria-label="Next categories" onClick={() => scroll(1)}>
+          <ChevronRightRoundedIcon />
+        </IconButton>
+      </Box>
+
+      <Box
+        ref={scroller}
+        sx={{
+          display: "flex",
+          gap: { xs: 1.2, md: 1.5 },
+          overflowX: "auto",
+          scrollSnapType: "x mandatory",
+          scrollbarWidth: "none",
+          "&::-webkit-scrollbar": { display: "none" },
+          pb: 1,
+        }}
+      >
+        {categories.map((category) => {
+          const realImage = categoryImages.find(
+            (item) => item.categorySlug === category.slug
+          )?.imageUrl;
+
+          const fallback = fallbackImages.find((item) =>
+            item.match.test(`${category.slug} ${category.name}`)
+          )?.path;
+
+          const image = realImage || fallback;
+
+          return (
+            <Card
+              key={category.id}
+              component="button"
+              onClick={() =>
+                navigate(
+                  `/listings?category=${encodeURIComponent(category.slug)}`
+                )
+              }
+              sx={{
+                flex: "0 0 auto",
+                width: { xs: 118, sm: 135, md: 150 },
+                p: 0,
+                textAlign: "left",
+                borderRadius: 2,
+                overflow: "hidden",
+                cursor: "pointer",
+                border: "1px solid #E4E4E4",
+                bgcolor: "#fff",
+                font: "inherit",
+                scrollSnapAlign: "start",
+                boxShadow: "none",
+                transition: "transform .2s",
+                "&:hover": { transform: "translateY(-3px)" },
+              }}
+            >
+              <Box
+                sx={{
+                  height: { xs: 82, sm: 95, md: 105 },
+                  bgcolor: "#ECECEC",
+                  display: "grid",
+                  placeItems: "center",
+                  overflow: "hidden",
+                }}
+              >
+                {image ? (
+                  <Box
+                    component="img"
+                    src={image}
+                    alt={category.name}
+                    loading="lazy"
+                    onError={(event) => {
+                      const img = event.currentTarget;
+                      if (fallback && img.src !== new URL(fallback, window.location.origin).href) {
+                        img.src = fallback;
+                      } else {
+                        img.style.display = "none";
+                      }
+                    }}
+                    sx={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                    }}
+                  />
+                ) : (
+                  <CategoryRoundedIcon sx={{ color: "#999", fontSize: 32 }} />
+                )}
+              </Box>
+
+              <Box sx={{ px: 1.2, py: 1.1 }}>
+                <Typography
+                  sx={{
+                    fontSize: { xs: 11, md: 12.5 },
+                    fontWeight: 800,
+                    color: "#171717",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {category.name}
+                </Typography>
+              </Box>
+            </Card>
+          );
+        })}
+      </Box>
+    </Box>
+  );
 }

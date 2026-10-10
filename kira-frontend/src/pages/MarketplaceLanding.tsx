@@ -25,7 +25,12 @@ const LANDING_LISTINGS_QUERY = `
     listingsPage(pagination: { limit: $limit, offset: $offset }, filters: $filters) {
       totalCount
       results {
-        id title price currency city region isFeatured
+        id title price currency city region isFeatured createdAt
+        category { id slug name }
+        attributeValues {
+          value
+          attribute { key label }
+        }
         images { thumbnailUrl imageUrl isCover sortOrder }
       }
     }
@@ -47,6 +52,12 @@ type Listing = {
   city?: string | null;
   region?: string | null;
   isFeatured?: boolean | null;
+  createdAt?: string | null;
+  category?: Category | null;
+  attributeValues?: {
+    value: unknown;
+    attribute: { key: string; label: string };
+  }[] | null;
   images?: ListingImage[] | null;
 };
 
@@ -97,6 +108,11 @@ export default function MarketplaceLanding() {
     variables: { limit: 6, offset: 0 },
   });
 
+  const [{ data: discoverData }] = useQuery({
+    query: LANDING_LISTINGS_QUERY,
+    variables: { limit: 20, offset: 0 },
+  });
+
   const categories: Category[] = categoriesData?.categories ?? [];
   const featured: Listing[] = featuredData?.listingsPage?.results ?? [];
   const recent: Listing[] = recentData?.listingsPage?.results ?? [];
@@ -108,6 +124,31 @@ export default function MarketplaceLanding() {
       return true;
     }).slice(0, 6);
   }, [featured, recent]);
+  const categoryImages = useMemo(() => {
+    const images = new Map<string, string>();
+
+    for (const listing of [...featured, ...recent]) {
+      const slug = listing.category?.slug;
+      const image = listingImage(listing.images);
+
+      if (slug && image && !images.has(slug)) {
+        images.set(slug, image);
+      }
+    }
+
+    return Array.from(images, ([categorySlug, imageUrl]) => ({
+      categorySlug,
+      imageUrl,
+    }));
+  }, [featured, recent]);
+
+  const discoverListings = useMemo(() => {
+    const existingIds = new Set(listings.map((item) => item.id));
+    const pool: Listing[] = discoverData?.listingsPage?.results ?? [];
+
+    return pool.filter((item) => !existingIds.has(item.id)).slice(0, 8);
+  }, [discoverData, listings]);
+
   const posts = useMemo(() => getLatestPosts(3), []);
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
@@ -133,7 +174,7 @@ export default function MarketplaceLanding() {
           <Button endIcon={<ArrowForwardRoundedIcon />} onClick={() => navigate("/listings")} sx={{ alignSelf: "flex-start", color: GOLD, fontWeight: 800 }}>View all listings</Button>
         </Stack>
         {categoriesLoading && !categories.length ? <CircularProgress size={26} /> : categories.length ? (
-          <MarketCategoryTiles categories={categories} />
+          <MarketCategoryTiles categories={categories} categoryImages={categoryImages} />
         ) : <Typography sx={{ color: MUTED }}>Categories will appear here when available.</Typography>}
       </Container>
 
@@ -174,6 +215,122 @@ export default function MarketplaceLanding() {
           </Stack>
         </Box>
       </Container>
+
+      {discoverListings.length > 0 && (
+        <Container maxWidth="lg" sx={{ pt: { xs: 4, md: 5 } }}>
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="center"
+            sx={{ mb: 2 }}
+          >
+            <Typography sx={sectionHeading}>
+              Discover More
+            </Typography>
+            <Button
+              onClick={() => navigate("/listings")}
+              endIcon={<ArrowForwardRoundedIcon />}
+              sx={{ color: GOLD, fontWeight: 800 }}
+            >
+              View all
+            </Button>
+          </Stack>
+
+          <Box
+            sx={{
+              display: "flex",
+              gap: 1.5,
+              overflowX: "auto",
+              scrollSnapType: "x mandatory",
+              pb: 2,
+              scrollbarWidth: "thin",
+            }}
+          >
+            {discoverListings.map((listing) => {
+              const image = listingImage(listing.images);
+
+              return (
+                <Card
+                  key={listing.id}
+                  component="button"
+                  onClick={() => navigate(`/listing/${listing.id}`)}
+                  sx={{
+                    flex: {
+                      xs: "0 0 44%",
+                      sm: "0 0 30%",
+                      md: "0 0 calc((100% - 4.5rem) / 4)",
+                    },
+                    minWidth: 0,
+                    p: 0,
+                    textAlign: "left",
+                    font: "inherit",
+                    border: `1px solid ${BORDER}`,
+                    borderRadius: 2,
+                    overflow: "hidden",
+                    cursor: "pointer",
+                    scrollSnapAlign: "start",
+                    bgcolor: "white",
+                  }}
+                >
+                  <Box
+                    sx={{
+                      height: { xs: 115, md: 145 },
+                      bgcolor: "#ECECEC",
+                    }}
+                  >
+                    {image && (
+                      <Box
+                        component="img"
+                        src={image}
+                        alt={listing.title}
+                        loading="lazy"
+                        sx={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "cover",
+                        }}
+                      />
+                    )}
+                  </Box>
+
+                  <Box sx={{ p: 1.4 }}>
+                    <Typography
+                      sx={{
+                        fontWeight: 800,
+                        fontSize: 13,
+                        color: INK,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {listing.title}
+                    </Typography>
+
+                    <Typography
+                      sx={{
+                        fontWeight: 900,
+                        fontSize: 15,
+                        mt: 0.6,
+                        color: GOLD,
+                      }}
+                    >
+                      {priceLabel(listing.price, listing.currency || "USD")}
+                    </Typography>
+
+                    <Typography
+                      sx={{ fontSize: 11, color: MUTED, mt: 0.5 }}
+                    >
+                      {[listing.city, listing.region].filter(Boolean).join(", ") ||
+                        "Location not specified"}
+                    </Typography>
+                  </Box>
+                </Card>
+              );
+            })}
+          </Box>
+        </Container>
+      )}
 
       <Container maxWidth="lg" sx={{ pt: { xs: 4, md: 5 } }}>
         <Box sx={{ textAlign: "center", mb: 4 }}><Typography sx={sectionHeading}>How it works</Typography></Box>

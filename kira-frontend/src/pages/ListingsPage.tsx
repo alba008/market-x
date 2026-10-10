@@ -8,15 +8,22 @@ import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
 import UnifiedMarketHero from "../components/UnifiedMarketHero";
 import AdBanner from "../components/AdBanner";
+import { listingSpecs, postedAgo, type ListingAttribute } from "../utils/listingDisplay";
 import MarketCategoryTiles from "../components/MarketCategoryTiles";
 import { CATEGORIES_QUERY } from "../graphql/listing_manage.ts";
 
 const GOLD = "#171717", INK = "#171717", MUTED = "#666666", BORDER = "#E4E4E4";
-const LISTINGS_QUERY = gql`query UnifiedListings($filters:ListingsFilterInput,$pagination:PaginationInput){ listingsPage(filters:$filters,pagination:$pagination){ totalCount results { id title price currency city region country isFeatured createdAt viewsCount images { isCover sortOrder imageUrl thumbnailUrl } } } }`;
+const LISTINGS_QUERY = gql`query UnifiedListings($filters:ListingsFilterInput,$pagination:PaginationInput){ listingsPage(filters:$filters,pagination:$pagination){ totalCount results { id title price currency city region country isFeatured createdAt viewsCount
+category { id slug name }
+attributeValues {
+  value
+  attribute { key label }
+}
+images { isCover sortOrder imageUrl thumbnailUrl } } } }`;
 const INCREMENT_VIEW = gql`mutation IncrementListingView($listingId:ID!){ incrementListingView(listingId:$listingId) }`;
 type Sort = "newest" | "price_asc" | "price_desc";
 type Image = { isCover?: boolean; sortOrder?: number; imageUrl?: string; thumbnailUrl?: string };
-type Listing = { id:string; title:string; price?:number|string; currency?:string; city?:string; region?:string; country?:string; isFeatured?:boolean; createdAt?:string; images?:Image[] };
+type Listing = { id:string; title:string; price?:number|string; currency?:string; city?:string; region?:string; country?:string; isFeatured?:boolean; createdAt?:string; attributeValues?:ListingAttribute[]; images?:Image[] };
 type Category = { id:string; name:string; slug:string };
 function mediaUrl(raw?:string) {
   if (!raw) return "";
@@ -118,7 +125,33 @@ export default function ListingsPage() {
           <Box sx={{display:"grid",gridTemplateColumns:layout==="list"?"1fr":{xs:"repeat(2,minmax(0,1fr))",sm:"repeat(2,minmax(0,1fr))",lg:"repeat(3,minmax(0,1fr))"},gap:2}}>
             {items.map(it=>{const img=cover(it.images);return <Card key={it.id} onClick={()=>openListing(String(it.id))} sx={{cursor:"pointer",border:`1px solid ${BORDER}`,boxShadow:"0 3px 12px rgba(18,30,45,.04)",borderRadius:2,overflow:"hidden",display:layout==="list"?"flex":"block",transition:"transform .2s,box-shadow .2s","&:hover":{transform:"translateY(-3px)",boxShadow:"0 12px 30px rgba(18,30,45,.12)"}}}>
               <Box sx={{height:layout==="list"?150:{xs:120,sm:175},width:layout==="list"?"38%":"100%",flexShrink:0,position:"relative",bgcolor:"#E8ECF0",backgroundImage:img?`url("${img}")`:"none",backgroundSize:"cover",backgroundPosition:"center"}}>{it.isFeatured&&<Chip size="small" label="Featured" sx={{position:"absolute",top:10,left:10,bgcolor:GOLD,color:"white",fontWeight:800}}/>}</Box>
-              <CardContent sx={{p:2,flex:1,"&:last-child":{pb:2}}}><Typography sx={{fontSize:18,color:GOLD,fontWeight:900}}>{money(it.price,it.currency||"USD")}</Typography><Typography sx={{fontWeight:800,color:INK,fontSize:14,mt:.5,overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{it.title}</Typography><Stack direction="row" alignItems="center" spacing={.5} sx={{mt:1.5}}><PlaceRoundedIcon sx={{fontSize:15,color:MUTED}}/><Typography sx={{fontSize:12,color:MUTED}}>{[it.city,it.region,it.country].filter(Boolean).join(", ")||"Location not specified"}</Typography></Stack></CardContent>
+              <CardContent sx={{p:2,flex:1,"&:last-child":{pb:2}}}><Typography sx={{fontSize:18,color:GOLD,fontWeight:900}}>{money(it.price,it.currency||"USD")}</Typography><Typography sx={{fontWeight:800,color:INK,fontSize:14,mt:.5,overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{it.title}</Typography><Box sx={{ display: "flex", flexWrap: "wrap", gap: .6, mt: 1.2 }}>
+                  {listingSpecs(it.attributeValues).map((spec) => (
+                    <Chip
+                      key={spec}
+                      size="small"
+                      label={spec}
+                      sx={{
+                        maxWidth: "100%",
+                        fontSize: 10,
+                        height: 24,
+                        bgcolor: "#F3F3F3",
+                        color: "#444",
+                      }}
+                    />
+                  ))}
+                </Box>
+                <Stack direction="row" alignItems="center" spacing={.5} sx={{mt:1.5}}>
+                  <PlaceRoundedIcon sx={{fontSize:15,color:MUTED}}/>
+                  <Typography sx={{fontSize:12,color:MUTED}}>
+                    {[it.city,it.region,it.country].filter(Boolean).join(", ")||"Location not specified"}
+                  </Typography>
+                </Stack>
+                {postedAgo(it.createdAt) && (
+                  <Typography sx={{fontSize:11,color:MUTED,mt:.7}}>
+                    {postedAgo(it.createdAt)}
+                  </Typography>
+                )}</CardContent>
             </Card>;})}
           </Box>
           {total>limit&&<Stack alignItems="center" sx={{mt:4}}><Pagination count={Math.ceil(total/limit)} page={page} onChange={(_,p)=>update({page:p})} shape="rounded"/></Stack>}
