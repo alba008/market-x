@@ -1,634 +1,813 @@
-// src/pages/MarketplaceV2.tsx
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "urql";
+import { gql, useQuery, useMutation } from "urql";
+
 import {
-  Alert,
   Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
   Container,
-  Divider,
-  InputAdornment,
-  Pagination,
+  Button,
   Stack,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
+  Pagination,
+  InputAdornment,
+  CircularProgress,
 } from "@mui/material";
 
-// ✅ MUI v7 Grid (Grid v2 API): use `size={{ xs, md }}` — no `item/xs/md`
-import Grid from "@mui/material/Grid";
-
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
-import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
-import LocalFireDepartmentRoundedIcon from "@mui/icons-material/LocalFireDepartmentRounded";
-
+import DirectionsCarRoundedIcon from "@mui/icons-material/DirectionsCarRounded";
+import DevicesOtherRoundedIcon from "@mui/icons-material/DevicesOtherRounded";
+import ApartmentRoundedIcon from "@mui/icons-material/ApartmentRounded";
+import WorkRoundedIcon from "@mui/icons-material/WorkRounded";
+import ShoppingBagRoundedIcon from "@mui/icons-material/ShoppingBagRounded";
+import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
+import AgricultureRoundedIcon from "@mui/icons-material/AgricultureRounded";
+import DiamondRoundedIcon from "@mui/icons-material/DiamondRounded";
+import HomeRoundedIcon from "@mui/icons-material/HomeRounded";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../contexts/AuthContext";
+
 import MarketplaceHero from "../components/MarketplaceHero";
+import AdBanner from "../components/AdBanner";
 
-/**
- * V2 Query (page + filters + images)
- * Note: we ask for thumbnailUrl + imageUrl like V1.
- */
-const LISTINGS_PAGE_V2 = `
-query ListingsPageV2($limit: Int!, $offset: Int!, $filters: ListingsV2FilterInput) {
-  listingsPageV2(pagination:{limit:$limit, offset:$offset}, filters: $filters) {
-    totalCount
-    pageInfo { limit offset hasNext hasPrev }
-    results {
-      id
-      title
-      slug
-      price
-      currency
-      city
-      region
-      country
-      isFeatured
-      isFavorited
-      createdAt
-      category { id name slug }
-      dealer { id dealershipName city region isVerified }
-      images { id thumbnailUrl imageUrl isCover sortOrder }
-      attributeValues { attribute { key label } value }
+import { CATEGORIES_QUERY } from "../graphql/listing_manage.ts";
+
+/* =========================
+   QUERY
+========================= */
+
+const LISTINGS_QUERY = gql`
+  query Listings(
+    $filters: ListingsFilterInput
+    $limit: Int!
+    $offset: Int!
+  ) {
+    listingsPage(
+      filters: $filters
+      pagination: {
+        limit: $limit
+        offset: $offset
+      }
+    ) {
+      totalCount
+
+      results {
+        id
+        title
+        price
+        currency
+        city
+        isFeatured
+
+        dealer {
+          dealershipName
+        }
+
+        images {
+          imageUrl
+          thumbnailUrl
+        }
+
+        viewsCount
+        isFavorited
+        createdAt
+        updatedAt
+      }
     }
   }
-}
 `;
 
-const CATEGORIES = `
-query Categories {
-  categories { id name slug }
-}
-`;
-
-const TOGGLE_FAV_V2 = `
-mutation ToggleFavV2($id: ID!) { toggleFavoriteV2(listingId: $id) }
-`;
-
-/** ---------- types ---------- */
-
-type Category = { id: string; name: string; slug: string };
-
-type ListingImage = {
-  id?: string;
-  thumbnailUrl?: string | null;
-  imageUrl?: string | null;
-  isCover?: boolean | null;
-  sortOrder?: number | null;
-};
-
-type Dealer = {
-  id?: string;
-  dealershipName?: string | null;
-  city?: string | null;
-  region?: string | null;
-  isVerified?: boolean | null;
-};
-
-type AttributeValue = {
-  attribute?: { key?: string | null; label?: string | null } | null;
-  value?: unknown;
-};
-
-type ListingV2 = {
-  id: string;
-  title?: string | null;
-  slug?: string | null;
-  price?: number | string | null;
-  currency?: string | null;
-  city?: string | null;
-  region?: string | null;
-  country?: string | null;
-  isFeatured?: boolean | null;
-  isFavorited?: boolean | null;
-  createdAt?: string | null;
-  category?: { id?: string; name?: string | null; slug?: string | null } | null;
-  dealer?: Dealer | null;
-  images?: ListingImage[] | null;
-  attributeValues?: AttributeValue[] | null;
-};
-
-type ListingsPageV2Response = {
-  listingsPageV2?: {
-    totalCount?: number;
-    results?: ListingV2[];
-  };
-};
-
-type CategoriesResponse = {
-  categories?: Category[];
-};
-
-/** ---------- helpers ---------- */
-
-function clampInt(v: string, min?: number, max?: number) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return "";
-  const x = Math.trunc(n);
-  if (min != null && x < min) return String(min);
-  if (max != null && x > max) return String(max);
-  return String(x);
-}
-
-function money(n: unknown, currency = "USD") {
-  if (n == null) return "—";
-  const val = Number(n);
-  if (!Number.isFinite(val)) return String(n);
-  try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(val);
-  } catch {
-    return `${val}`;
+const TOGGLE_FAVORITE = gql`
+  mutation ToggleFavorite($listingId: ID!) {
+    toggleFavorite(listingId: $listingId)
   }
-}
+`;
 
-/**
- * Fix for "images not showing" in V2:
- * If backend returns relative URLs like "/media/..", we make them absolute.
- */
-function resolveMediaUrl(raw?: string | null) {
-  const url = (raw || "").trim();
-  if (!url) return "";
-  if (/^https?:\/\//i.test(url)) return url;
+/* =========================
+   HELPERS
+========================= */
 
-  const base =
-    (import.meta.env.VITE_MEDIA_BASE_URL ||
-      import.meta.env.VITE_BACKEND_URL ||
-      "").trim();
+const money = (n: any, currency = "USD") =>
+  new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency,
+  }).format(Number(n || 0));
 
-  if (base) return `${base.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
+const pickImage = (imgs: any[]) =>
+  imgs?.[0]?.thumbnailUrl || imgs?.[0]?.imageUrl || "";
 
-  const gql = (import.meta.env.VITE_GRAPHQL_URL || "").trim();
-  if (gql) {
-    const derived = gql.replace(/\/graphql\/?$/i, "");
-    if (/^https?:\/\//i.test(derived)) {
-      return `${derived.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
-    }
-  }
-  return url;
-}
+/* =========================
+   CATEGORY VISUALS
+========================= */
 
-function pickCoverImage(images?: ListingImage[] | null) {
-  const imgs = images || [];
-  const cover =
-    imgs.find((im) => Boolean(im?.isCover) && (im?.thumbnailUrl || im?.imageUrl)) ||
-    imgs.find((im) => im?.thumbnailUrl || im?.imageUrl) ||
-    imgs[0];
+const CATEGORY_VISUALS: any = {
+  vehicles: {
+    Icon: DirectionsCarRoundedIcon,
+    glow: "rgba(201,162,77,.4)",
+    img: "/categories/vehicles.jpg",
+  },
 
-  return resolveMediaUrl(cover?.thumbnailUrl || cover?.imageUrl || "");
-}
+  electronics: {
+    Icon: DevicesOtherRoundedIcon,
+    glow: "rgba(100,210,255,.4)",
+    img: "/categories/electronics.jpg",
+  },
 
-/** ---------- card ---------- */
+  real_estate: {
+    Icon: ApartmentRoundedIcon,
+    glow: "rgba(125,245,180,.4)",
+    img: "/categories/realestate.jpg",
+  },
 
-function ListingV2Card({
-  item,
-  onOpen,
-  onToggleFav,
-}: {
-  item: ListingV2;
-  onOpen: () => void;
-  onToggleFav: () => void;
-}) {
-  const img = pickCoverImage(item?.images);
-  const title = item?.title || "Listing";
+  jobs: {
+    Icon: WorkRoundedIcon,
+    glow: "rgba(255,180,110,.4)",
+    img: "/categories/jobs.jpg",
+  },
 
-  const subtitle = `${item?.category?.name || "Category"} • ${item?.city || "—"}${
-    item?.region ? `, ${item.region}` : ""
-  }`;
+  fashion: {
+    Icon: ShoppingBagRoundedIcon,
+    glow: "rgba(255,120,210,.4)",
+    img: "/categories/fashion.jpg",
+  },
 
+  heavy_machines: {
+    Icon: AgricultureRoundedIcon,
+    glow: "rgba(255,170,0,.4)",
+    img: "/categories/heavy-machines.jpg",
+  },
+
+  home: {
+    Icon: HomeRoundedIcon,
+    glow: "rgba(120,255,180,.4)",
+    img: "/categories/homes.jpg",
+  },
+
+  minerals: {
+    Icon: DiamondRoundedIcon,
+    glow: "rgba(0,220,255,.4)",
+    img: "/categories/minerals.jpg",
+  },
+
+  default: {
+    Icon: MoreHorizRoundedIcon,
+    glow: "rgba(255,255,255,.2)",
+  },
+};
+
+/* =========================
+   CARD
+========================= */
+
+function ListingCard({ item, onClick, onFav }: any) {
   return (
-    <Card
+    <Box
+      onClick={onClick}
       sx={{
-        height: "100%",
+        cursor: "pointer",
         borderRadius: 3,
         overflow: "hidden",
-        border: "1px solid rgba(244,246,248,0.10)",
-        background: "linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02))",
-        transition: "transform .18s ease, border-color .18s ease",
+        border: "1px solid rgba(255,255,255,0.08)",
+        transition: ".3s",
+
         "&:hover": {
-          transform: "translateY(-3px)",
-          borderColor: "rgba(201,162,77,0.30)",
+          transform: "translateY(-6px)",
+          boxShadow: "0 20px 40px rgba(0,0,0,0.4)",
         },
       }}
     >
-      <Box onClick={onOpen} role="button" tabIndex={0} sx={{ cursor: "pointer" }}>
-        <Box
+      <Box
+        component="img"
+        src={pickImage(item.images)}
+        sx={{
+          width: "100%",
+          height: 180,
+          objectFit: "cover",
+          transition: ".4s",
+
+          "&:hover": {
+            transform: "scale(1.05)",
+          },
+        }}
+      />
+
+      <Box sx={{ p: 1.3 }}>
+        <Typography
           sx={{
-            height: 190,
-            backgroundColor: "rgba(255,255,255,0.04)",
-            backgroundImage: img ? `url("${img}")` : "none",
-            backgroundSize: "cover",
-            backgroundPosition: "center",
-            position: "relative",
+            fontSize: 13,
+            fontWeight: 700,
           }}
         >
-          {/* overlay */}
-          <Box
-            sx={{
-              position: "absolute",
-              inset: 0,
-              background: "linear-gradient(180deg, rgba(0,0,0,0.00) 35%, rgba(0,0,0,0.55) 100%)",
-            }}
-          />
+          {item.title}
+        </Typography>
 
-          <Stack
-            direction="row"
-            spacing={1}
-            sx={{ position: "absolute", left: 12, top: 12, flexWrap: "wrap" }}
-            useFlexGap
-          >
-            {item?.isFeatured ? (
-              <Chip
-                size="small"
-                icon={<LocalFireDepartmentRoundedIcon fontSize="small" />}
-                label="Featured"
-                sx={{
-                  bgcolor: "rgba(201,162,77,0.18)",
-                  border: "1px solid rgba(201,162,77,0.25)",
-                  color: "rgba(244,246,248,0.95)",
-                  "& .MuiChip-icon": { color: "#C9A24D" },
-                }}
-              />
-            ) : null}
+        <Typography
+          sx={{
+            fontSize: 11,
+            opacity: 0.7,
+          }}
+        >
+          {item.city}
+        </Typography>
 
-            <Chip
-              size="small"
-              label={item?.category?.name || "—"}
-              sx={{
-                bgcolor: "rgba(255,255,255,0.10)",
-                border: "1px solid rgba(244,246,248,0.12)",
-                color: "rgba(244,246,248,0.92)",
-              }}
-            />
-          </Stack>
+        <Typography sx={{ fontWeight: 800 }}>
+          {money(item.price, item.currency)}
+        </Typography>
 
-          <Box sx={{ position: "absolute", left: 12, right: 12, bottom: 10 }}>
-            <Typography
-              sx={{
-                color: "rgba(255,255,255,0.96)",
-                fontWeight: 950,
-                lineHeight: 1.1,
-                textShadow: "0 8px 18px rgba(0,0,0,.45)",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {title}
-            </Typography>
-            <Typography sx={{ color: "rgba(255,255,255,0.78)", fontSize: 12 }}>
-              {subtitle}
-            </Typography>
-          </Box>
-        </Box>
-      </Box>
-
-      <CardContent sx={{ p: 2 }}>
-        <Stack spacing={1}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-            <Typography sx={{ fontWeight: 950 }}>
-              {money(item?.price, item?.currency || "USD")}
-            </Typography>
-
-            <Button
-              size="small"
-              variant={item?.isFavorited ? "contained" : "outlined"}
-              onClick={onToggleFav}
-              sx={{
-                minWidth: 0,
-                px: 1.3,
-                borderRadius: 2,
-                borderColor: "rgba(244,246,248,0.16)",
-                bgcolor: item?.isFavorited ? "rgba(201,162,77,0.22)" : "transparent",
-              }}
-            >
-              {item?.isFavorited ? "Saved" : "Save"}
-            </Button>
-          </Stack>
-
-          <Typography color="text.secondary" sx={{ fontSize: 13 }}>
-            {item?.dealer?.dealershipName || "Dealer"}
-            {item?.dealer?.isVerified ? " • Verified" : ""}
+        <Stack direction="row" justifyContent="space-between" mt={1}>
+          <Typography sx={{ fontSize: 10 }}>
+            👁 {item.viewsCount || 0}
           </Typography>
 
-          {(item?.attributeValues || []).length > 0 && (
-            <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }} useFlexGap>
-              {(item.attributeValues || []).slice(0, 3).map((av, idx) => (
-                <Chip
-                  key={`${item.id}-av-${idx}`}
-                  size="small"
-                  variant="outlined"
-                  label={`${av?.attribute?.label || av?.attribute?.key || "Attr"}: ${String(
-                    av?.value ?? "—"
-                  )}`}
-                />
-              ))}
-            </Stack>
-          )}
+          <Typography
+            sx={{
+              mt: 1,
+              fontSize: "0.82rem",
+              color: "text.secondary",
+              fontWeight: 700,
+              px: 0.5,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {item.dealer?.dealershipName || "Verified Dealer"}
+          </Typography>
+
+          <Typography
+            onClick={(e) => {
+              e.stopPropagation();
+              onFav();
+            }}
+            sx={{
+              fontSize: 10,
+              cursor: "pointer",
+            }}
+          >
+            {item.isFavorited ? "Saved" : "Save"}
+          </Typography>
         </Stack>
-      </CardContent>
-    </Card>
+      </Box>
+    </Box>
   );
 }
 
-/** ---------- page ---------- */
+/* =========================
+   PAGE
+========================= */
 
-export default function MarketplaceV2Page() {
+export default function MarketplaceV2() {
   const nav = useNavigate();
-  const { isAuthed } = useAuth();
 
-  // pagination
-  const [page, setPage] = useState(1);
-  const limit = 12;
-  const offset = (page - 1) * limit;
-
-  // filters (UI)
   const [qInput, setQInput] = useState("");
-  const [q, setQ] = useState(""); // debounced
-  const [featuredOnly, setFeaturedOnly] = useState(false);
+  const [q, setQ] = useState("");
+  const [category, setCategory] = useState("");
+  const [page, setPage] = useState(1);
 
-  // category filter
-  const [categorySlug, setCategorySlug] = useState<string>("");
+  const LIMIT = 8;
+  const offset = (page - 1) * LIMIT;
 
-  const [priceMin, setPriceMin] = useState("");
-  const [priceMax, setPriceMax] = useState("");
+  /* SEARCH DEBOUNCE */
 
-  const [showFilters, setShowFilters] = useState(true);
-
-  // debounce search
   useEffect(() => {
-    const t = setTimeout(() => setQ(qInput.trim()), 350);
+    const t = setTimeout(() => {
+      setQ(qInput);
+      setPage(1);
+    }, 300);
+
     return () => clearTimeout(t);
   }, [qInput]);
 
-  // reset to first page when filters change
   useEffect(() => {
     setPage(1);
-  }, [q, featuredOnly, categorySlug, priceMin, priceMax]);
+  }, [category]);
 
-  const filters = useMemo(() => {
-    const f: Record<string, any> = {};
-    if (q) f.q = q;
-    if (featuredOnly) f.featuredOnly = true;
-    if (categorySlug) f.categorySlug = categorySlug;
+  /* CATEGORIES */
 
-    if (priceMin) f.priceMin = Number(priceMin);
-    if (priceMax) f.priceMax = Number(priceMax);
-
-    return f;
-  }, [q, featuredOnly, categorySlug, priceMin, priceMax]);
-
-  const [{ data: catsData, fetching: catsLoading }] = useQuery<CategoriesResponse>({
-    query: CATEGORIES,
-    requestPolicy: "cache-and-network",
+  const [{ data: categoriesData, fetching: loadingCategories }] = useQuery({
+    query: CATEGORIES_QUERY,
   });
 
-  const categories = catsData?.categories ?? [];
+  const categories: any[] = [
+    {
+      id: 0,
+      name: "All",
+      slug: "",
+    },
+    ...(categoriesData?.categories || []),
+  ];
 
-  const [{ data, fetching, error }, reexec] = useQuery<ListingsPageV2Response>({
-    query: LISTINGS_PAGE_V2,
-    variables: { limit, offset, filters },
-    requestPolicy: "cache-and-network",
+ /* FEATURED */
+
+const [{ data: featuredData,}] = useQuery({
+  query: LISTINGS_QUERY,
+  variables: {
+    filters: {
+      featuredOnly: true,
+      categorySlug: category || undefined,
+    },
+    limit: 4,
+    offset: 0,
+  },
+});
+
+const featured = featuredData?.listingsPage?.results || [];
+
+/* RECENT */
+
+const [{ data: recentData, fetching: fetchingRecent }] = useQuery({
+  query: LISTINGS_QUERY,
+  variables: {
+    filters: {
+      q: q || undefined,
+      categorySlug: category || undefined,
+    },
+    limit: LIMIT,
+    offset,
+  },
+});
+
+const rawListings = recentData?.listingsPage?.results || [];
+
+const recentListings = useMemo(() => {
+  return [...rawListings].sort((a: any, b: any) => {
+    const bDate = new Date(b.createdAt || b.updatedAt || 0).getTime();
+    const aDate = new Date(a.createdAt || a.updatedAt || 0).getTime();
+    return bDate - aDate;
   });
+}, [rawListings]);
 
-  const [, toggleFav] = useMutation(TOGGLE_FAV_V2);
+const total = recentData?.listingsPage?.totalCount || 0;
+const pages = Math.max(1, Math.ceil(total / LIMIT));
 
-  const total = data?.listingsPageV2?.totalCount ?? 0;
-  const pageCount = Math.max(1, Math.ceil(total / limit));
-  const items: ListingV2[] = data?.listingsPageV2?.results ?? [];
-
-  async function onToggleFavorite(listingId: string) {
-    if (!isAuthed) {
-      nav("/login");
-      return;
-    }
-    await toggleFav({ id: listingId });
-    reexec({ requestPolicy: "network-only" });
-  }
-
-  const activeChips = useMemo(() => {
-    const chips: { key: string; label: string; onClear: () => void }[] = [];
-    if (q) chips.push({ key: "q", label: `Search: ${q}`, onClear: () => setQInput("") });
-    if (featuredOnly)
-      chips.push({ key: "feat", label: "Featured only", onClear: () => setFeaturedOnly(false) });
-
-    if (categorySlug) {
-      const name = categories.find((c) => c.slug === categorySlug)?.name || categorySlug;
-      chips.push({ key: "cat", label: `Category: ${name}`, onClear: () => setCategorySlug("") });
-    }
-
-    if (priceMin) chips.push({ key: "pmin", label: `Price ≥ ${priceMin}`, onClear: () => setPriceMin("") });
-    if (priceMax) chips.push({ key: "pmax", label: `Price ≤ ${priceMax}`, onClear: () => setPriceMax("") });
-
-    return chips;
-  }, [q, featuredOnly, categorySlug, priceMin, priceMax, categories]);
-
-  function clearAll() {
-    setQInput("");
-    setFeaturedOnly(false);
-    setCategorySlug("");
-    setPriceMin("");
-    setPriceMax("");
-  }
+  const [, toggleFav] = useMutation(TOGGLE_FAVORITE);
 
   return (
     <>
+      {/* SEARCH */}
+
+      <Box
+        sx={{
+          position: "sticky",
+          top: 0,
+          zIndex: 10,
+          bgcolor: "#0b0b0b",
+          py: 1,
+        }}
+      >
+        <Container>
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="Search listings..."
+            value={qInput}
+            onChange={(e) => setQInput(e.target.value)}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchRoundedIcon />
+                </InputAdornment>
+              ),
+
+              sx: {
+                borderRadius: 999,
+                height: 40,
+              },
+            }}
+          />
+        </Container>
+      </Box>
+
       <MarketplaceHero />
 
-      <Container sx={{ py: { xs: 3, md: 4 } }}>
-        <Box
-          sx={{
-            mb: 2.5,
-            p: { xs: 2.25, md: 3 },
-            borderRadius: 3,
-            border: "1px solid rgba(244,246,248,0.10)",
-            background: "linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02))",
-          }}
-        >
-          <Stack spacing={1.1}>
-            <Typography variant="h4" sx={{ fontWeight: 950, letterSpacing: 0.2, lineHeight: 1.1 }}>
-              Discover deals across every category.
-            </Typography>
+      <Container sx={{ py: 3 }}>
+        {/* CATEGORY ORBS */}
 
-            <Typography color="text.secondary">
-              One marketplace • Unified favorites • Category-based attributes • Built to scale
-            </Typography>
+        {loadingCategories ? (
+          <Box
+            sx={{
+              display: "flex",
+              justifyContent: "center",
+              py: 4,
+            }}
+          >
+            <CircularProgress />
+          </Box>
+        ) : (
+          <Box
+            sx={{
+              display: "flex",
+              gap: 2,
+              overflowX: "auto",
+              mb: 3,
+              pb: 1,
 
-            <Stack direction={{ xs: "column", md: "row" }} spacing={1.2} sx={{ mt: 1 }}>
-              <TextField
-                fullWidth
-                value={qInput}
-                onChange={(e) => setQInput(e.target.value)}
-                placeholder="Search cars, homes, phones, excavators…"
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchRoundedIcon />
-                    </InputAdornment>
-                  ),
-                }}
-              />
+              "&::-webkit-scrollbar": {
+                display: "none",
+              },
+            }}
+          >
+            {categories.map((c: any) => {
+              const v = CATEGORY_VISUALS[c.slug] || CATEGORY_VISUALS.default;
+              const Icon = v.Icon;
 
-              <Stack direction="row" spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
-                <Button
-                  onClick={() => setShowFilters((s) => !s)}
-                  variant="outlined"
-                  startIcon={<TuneRoundedIcon />}
-                  sx={{ whiteSpace: "nowrap", flex: { xs: 1, md: "none" } }}
+              return (
+                <Box
+                  key={c.slug}
+                  onClick={() => setCategory(c.slug)}
+                  sx={{
+                    textAlign: "center",
+                    cursor: "pointer",
+                    minWidth: 90,
+                  }}
                 >
-                  Filters
-                </Button>
+                  <Box
+                    sx={{
+                      width: 70,
+                      height: 70,
+                      borderRadius: "50%",
+                      mx: "auto",
 
-                <ToggleButtonGroup
-                  exclusive
-                  value={featuredOnly ? "featured" : "all"}
-                  onChange={(_, v) => setFeaturedOnly(v === "featured")}
-                  sx={{ flex: { xs: 1, md: "none" } }}
-                >
-                  <ToggleButton value="all" sx={{ px: 2.2 }}>
-                    All
-                  </ToggleButton>
-                  <ToggleButton value="featured" sx={{ px: 2.2 }}>
-                    <Stack direction="row" spacing={0.8} alignItems="center">
-                      <LocalFireDepartmentRoundedIcon fontSize="small" />
-                      <span>Featured</span>
-                    </Stack>
-                  </ToggleButton>
-                </ToggleButtonGroup>
-              </Stack>
-            </Stack>
+                      backgroundImage: v.img
+                        ? `url(${v.img})`
+                        : "linear-gradient(135deg,#1a1a1a,#303030)",
 
-            <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: "wrap" }} useFlexGap>
-              <Chip
-                label="All categories"
-                onClick={() => setCategorySlug("")}
-                variant={categorySlug ? "outlined" : "filled"}
-                color={categorySlug ? "default" : "primary"}
-              />
-              {catsLoading
-                ? Array.from({ length: 4 }).map((_, i) => <Chip key={i} label="…" variant="outlined" />)
-                : categories.map((c) => (
-                    <Chip
-                      key={c.slug}
-                      label={c.name}
-                      onClick={() => setCategorySlug(c.slug)}
-                      variant={categorySlug === c.slug ? "filled" : "outlined"}
-                      color={categorySlug === c.slug ? "primary" : "default"}
-                    />
-                  ))}
-            </Stack>
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
 
-            {activeChips.length > 0 && (
-              <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: "wrap" }} useFlexGap>
-                {activeChips.map((c) => (
-                  <Chip key={c.key} label={c.label} onDelete={c.onClear} variant="outlined" />
-                ))}
-                <Chip label="Clear all" onClick={clearAll} color="primary" variant="outlined" />
-              </Stack>
-            )}
-          </Stack>
-        </Box>
+                      border:
+                        category === c.slug
+                          ? "2px solid #f5deb3"
+                          : "1px solid rgba(255,255,255,0.2)",
 
-        {showFilters && (
-          <Card sx={{ mb: 2.25 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Typography sx={{ fontWeight: 900 }}>Refine results</Typography>
-                  <Button size="small" onClick={clearAll}>
-                    Reset
-                  </Button>
-                </Stack>
+                      boxShadow:
+                        category === c.slug ? `0 0 20px ${v.glow}` : "none",
 
-                <Grid container spacing={1.5}>
-                  <Grid size={{ xs: 12, md: 3 }}>
-                    <TextField
-                      fullWidth
-                      label="Price min"
-                      value={priceMin}
-                      onChange={(e) => setPriceMin(clampInt(e.target.value, 0))}
-                      placeholder="5000"
-                    />
-                  </Grid>
+                      display: "grid",
+                      placeItems: "center",
+                      transition: "all .25s ease",
+                    }}
+                  >
+                    <Icon sx={{ color: "#fff", fontSize: 30 }} />
+                  </Box>
 
-                  <Grid size={{ xs: 12, md: 3 }}>
-                    <TextField
-                      fullWidth
-                      label="Price max"
-                      value={priceMax}
-                      onChange={(e) => setPriceMax(clampInt(e.target.value, 0))}
-                      placeholder="25000"
-                    />
-                  </Grid>
-
-                  <Grid size={{ xs: 12, md: 6 }}>
-                    <Box
-                      sx={{
-                        height: "100%",
-                        borderRadius: 2,
-                        border: "1px dashed rgba(244,246,248,0.18)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        px: 2,
-                        color: "text.secondary",
-                      }}
-                    >
-                      Next: dynamic filters per category (categoryAttributes + attribute filters).
-                    </Box>
-                  </Grid>
-                </Grid>
-
-                <Divider />
-
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Typography color="text.secondary">
-                    Showing{" "}
-                    <b style={{ color: "rgba(244,246,248,0.95)" }}>{items.length}</b> of{" "}
-                    <b style={{ color: "rgba(244,246,248,0.95)" }}>{total}</b> listings
+                  <Typography
+                    sx={{
+                      fontSize: 12,
+                      mt: 0.5,
+                      fontWeight: 700,
+                      color:
+                        category === c.slug ? "#fff" : "rgba(255,255,255,.72)",
+                    }}
+                  >
+                    {c.name}
                   </Typography>
-
-                  <Button size="small" variant="outlined" onClick={() => reexec({ requestPolicy: "network-only" })}>
-                    Refresh
-                  </Button>
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
+                </Box>
+              );
+            })}
+          </Box>
         )}
 
-        {error && <Alert severity="error">{error.message}</Alert>}
+        {/* ===================================================== */}
+        {/* FEATURED + RECENT LISTINGS RESPONSIVE SECTION */}
+        {/* ===================================================== */}
 
-        <Grid container spacing={2}>
-          {(fetching ? Array.from({ length: 12 }) : items).map((it: any, idx: number) => (
-            <Grid key={it?.id ?? idx} size={{ xs: 12, sm: 6, md: 4, lg: 3 }}>
-              {it ? (
-                <ListingV2Card
-                  item={it as ListingV2}
-                  onOpen={() => nav(`/m/v2/${it.slug ?? it.id}`)}
-                  onToggleFav={() => onToggleFavorite(it.id)}
-                />
-              ) : (
+        <Box
+          sx={{
+            width: "100%",
+            maxWidth: "100vw",
+            overflowX: "hidden",
+
+            px: {
+              xs: 0.1,
+              sm: 2,
+              md: 3,
+              lg: 4,
+            },
+
+            py: {
+              xs: 2,
+              md: 3,
+            },
+          }}
+        >
+          {/* ===================================================== */}
+          {/* FEATURED SECTION */}
+          {/* ===================================================== */}
+
+          <Box
+            sx={{
+              mb: {
+                xs: 5,
+                md: 7,
+              },
+            }}
+          >
+            {/* HEADER */}
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 2,
+                mb: 2.5,
+              }}
+            >
+              <Typography
+                sx={{
+                  fontWeight: 900,
+
+                  fontSize: {
+                    xs: "1.15rem",
+                    sm: "1.3rem",
+                    md: "1.55rem",
+                  },
+
+                  lineHeight: 1.1,
+                  letterSpacing: "-0.02em",
+                }}
+              >
+                Featured Listings
+              </Typography>
+
+              <Button
+                onClick={() => nav("/listings")}
+                variant="outlined"
+                sx={{
+                  borderRadius: "999px",
+                  textTransform: "none",
+                  fontWeight: 800,
+                  minWidth: "fit-content",
+
+                  fontSize: {
+                    xs: "0.75rem",
+                    md: "0.9rem",
+                  },
+
+                  px: {
+                    xs: 1.5,
+                    md: 2.5,
+                  },
+
+                  py: {
+                    xs: 0.6,
+                    md: 0.9,
+                  },
+
+                  borderColor: "rgba(245,222,179,.35)",
+                  color: "#f5deb3",
+
+                  "&:hover": {
+                    borderColor: "#fff",
+                    background: "rgba(0,0,0,0.03)",
+                  },
+                }}
+              >
+                View All
+              </Button>
+            </Box>
+
+            {/* HORIZONTAL LIST */}
+            <Box
+              sx={{
+                display: "flex",
+
+                gap: {
+                  xs: 1.5,
+                  md: 2,
+                },
+
+                overflowX: "auto",
+                pb: 1,
+                scrollSnapType: "x mandatory",
+
+                "&::-webkit-scrollbar": {
+                  display: "none",
+                },
+              }}
+            >
+              {featured.map((item: any) => (
                 <Box
+                  key={item.id}
                   sx={{
-                    height: 340,
-                    borderRadius: 3,
-                    border: "1px solid rgba(244,246,248,0.10)",
-                    background: "linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02))",
-                  }}
-                />
-              )}
-            </Grid>
-          ))}
-        </Grid>
+                    position: "relative",
+                    flexShrink: 0,
 
-        <Stack alignItems="center" sx={{ mt: 4 }}>
-          <Pagination count={pageCount} page={page} onChange={(_, p) => setPage(p)} color="primary" shape="rounded" />
+                    width: {
+                      xs: "72vw",
+                      sm: 260,
+                      md: 320,
+                    },
+
+                    maxWidth: {
+                      xs: 280,
+                      md: 320,
+                    },
+
+                    scrollSnapAlign: "start",
+                  }}
+                >
+                  {/* FEATURED BADGE */}
+                  <Box
+                    sx={{
+                      position: "absolute",
+                      top: 10,
+                      left: 10,
+                      zIndex: 20,
+                      background: "rgba(0,0,0,0.88)",
+                      color: "#fff",
+                      px: 1.2,
+                      py: 0.45,
+                      borderRadius: "999px",
+
+                      fontSize: {
+                        xs: "0.62rem",
+                        md: "0.68rem",
+                      },
+
+                      fontWeight: 900,
+                      letterSpacing: 0.4,
+                      backdropFilter: "blur(10px)",
+                    }}
+                  >
+                    FEATURED
+                  </Box>
+
+                  <ListingCard
+                    item={item}
+                    onClick={() => nav(`/listing/${item.id}`)}
+                    onFav={() =>
+                      toggleFav({
+                        listingId: item.id,
+                      })
+                    }
+                  />
+                </Box>
+              ))}
+            </Box>
+          </Box>
+
+          {/* ADS */}
+          <Box sx={{ height: { xs: 55, md: 45 }, mb: 3, mt: 5 }}>
+            <AdBanner />
+          </Box>
+
+          {/* ===================================================== */}
+          {/* RECENT SECTION */}
+          {/* ===================================================== */}
+
+          <Box>
+            {/* HEADER */}
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 2,
+                mb: 2.5,
+                mt: 10,
+              }}
+            >
+              <Typography
+                sx={{
+                  fontWeight: 900,
+
+                  fontSize: {
+                    xs: "1.15rem",
+                    sm: "1.3rem",
+                    md: "1.55rem",
+                  },
+
+                  lineHeight: 1.1,
+                  letterSpacing: "-0.02em",
+                }}
+              >
+                Recent Listings
+              </Typography>
+
+              <Button
+                onClick={() => nav("/listings")}
+                variant="outlined"
+                sx={{
+                  borderRadius: "999px",
+                  textTransform: "none",
+                  fontWeight: 800,
+                  minWidth: "fit-content",
+
+                  fontSize: {
+                    xs: "0.75rem",
+                    md: "0.9rem",
+                  },
+
+                  px: {
+                    xs: 1.5,
+                    md: 2.5,
+                  },
+
+                  py: {
+                    xs: 0.6,
+                    md: 0.9,
+                  },
+
+                  borderColor: "rgba(245,222,179,.35)",
+                  color: "#f5deb3",
+
+                  "&:hover": {
+                    borderColor: "#fff",
+                    background: "rgba(0,0,0,0.03)",
+                  },
+                }}
+              >
+                View All
+              </Button>
+            </Box>
+
+            {/* RESPONSIVE GRID */}
+            <Box
+              sx={{
+                display: "grid",
+
+                gap: {
+                  xs: 1.5,
+                  sm: 2,
+                },
+
+                gridTemplateColumns: {
+                  xs: "repeat(2, minmax(0,1fr))",
+                  sm: "repeat(2, minmax(0,1fr))",
+                  md: "repeat(4, minmax(0,1fr))",
+                },
+              }}
+            >
+              {fetchingRecent
+                ? Array(8)
+                    .fill(0)
+                    .map((_, i: number) => (
+                      <Box
+                        key={i}
+                        sx={{
+                          width: "100%",
+
+                          height: {
+                            xs: 220,
+                            sm: 240,
+                            md: 260,
+                          },
+
+                          borderRadius: 4,
+                          background:
+                            "linear-gradient(135deg, rgba(0,0,0,0.04), rgba(0,0,0,0.08))",
+                          animation: "pulse 1.5s infinite ease-in-out",
+                        }}
+                      />
+                    ))
+                : recentListings.map((item: any) => (
+                    <Box
+                      key={item.id}
+                      sx={{
+                        position: "relative",
+                        width: "100%",
+                        minWidth: 0,
+                      }}
+                    >
+                      <ListingCard
+                        item={item}
+                        onClick={() => nav(`/listing/${item.id}`)}
+                        onFav={() =>
+                          toggleFav({
+                            listingId: item.id,
+                          })
+                        }
+                      />
+                    </Box>
+                  ))}
+            </Box>
+
+            {!fetchingRecent && recentListings.length === 0 && (
+              <Typography
+                sx={{
+                  mt: 3,
+                  textAlign: "center",
+                  color: "text.secondary",
+                  fontWeight: 700,
+                }}
+              >
+                No recent listings found.
+              </Typography>
+            )}
+          </Box>
+        </Box>
+
+        <Stack alignItems="center" mt={3}>
+          <Pagination
+            count={pages}
+            page={page}
+            onChange={(_, p) => setPage(p)}
+          />
         </Stack>
+
+        {/* ADS */}
+        <Box sx={{ height: { xs: 55, md: 45 }, mb: 3, mt:5 }}>
+          <AdBanner />
+        </Box>
       </Container>
     </>
   );

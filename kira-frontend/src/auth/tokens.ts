@@ -1,20 +1,37 @@
-const ACCESS_KEY = "kc_access";
-const REFRESH_KEY = "kc_refresh";
+// src/auth/tokens.ts
+const ACCESS_KEY = "accessToken";
+const REFRESH_KEY = "refreshToken";
 
-export function getAccess() {
-  return localStorage.getItem(ACCESS_KEY) || "";
+export function getAccess(): string {
+  try {
+    return localStorage.getItem(ACCESS_KEY) || "";
+  } catch {
+    return "";
+  }
 }
-export function getRefresh() {
-  return localStorage.getItem(REFRESH_KEY) || "";
+
+export function getRefresh(): string {
+  try {
+    return localStorage.getItem(REFRESH_KEY) || "";
+  } catch {
+    return "";
+  }
 }
+
 export function setTokens(access: string, refresh: string) {
-  localStorage.setItem(ACCESS_KEY, access);
-  localStorage.setItem(REFRESH_KEY, refresh);
+  try {
+    localStorage.setItem(ACCESS_KEY, access);
+    localStorage.setItem(REFRESH_KEY, refresh);
+  } catch {}
 }
+
 export function clearTokens() {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  try {
+    localStorage.removeItem(ACCESS_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+  } catch {}
 }
-export function hasTokens() {
+
+export function hasTokens(): boolean {
   return Boolean(getAccess() && getRefresh());
 }

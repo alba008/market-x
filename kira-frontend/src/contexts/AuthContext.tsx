@@ -1,89 +1,130 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { useQuery, useMutation } from "urql";
-import { clearTokens, getAccess, getRefresh, setTokens, hasTokens } from "../auth/tokens";
+import React, { createContext, useContext, useMemo, useState } from "react";
+import { useMutation } from "urql";
+import {
+  LOGIN_MUTATION,
+  LOGOUT_MUTATION,
+  REGISTER_MUTATION,
+  REFRESH_TOKEN_MUTATION,
+} from "../graphql/auth";
+import { getAccess, getRefresh, setTokens, clearTokens } from "../auth/tokens";
 
-type AuthUser = { id: string; username: string; email: string };
+type User = { id: string; username: string; email: string; role?: string };
 
-type AuthCtx = {
-  user: AuthUser | null;
+type AuthContextValue = {
+  user: User | null;
   isAuthed: boolean;
   login: (username: string, password: string) => Promise<void>;
   register: (username: string, email: string, password: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  refresh: () => Promise<string | null>;
 };
 
-const AuthContext = createContext<AuthCtx | null>(null);
+const AuthContext = createContext<AuthContextValue | null>(null);
 
-const ME_QUERY = `
-query Me { me { id username email } }
-`;
-
-const LOGIN_MUT = `
-mutation Login($username: String!, $password: String!) {
-  login(username: $username, password: $password) {
-    user { id username email }
-    tokens { access refresh }
+function getLS(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
   }
 }
-`;
+function setLS(key: string, val: string | null) {
+  try {
+    if (val === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, val);
+  } catch {}
+}
 
-const REGISTER_MUT = `
-mutation Register($username: String!, $email: String!, $password: String!) {
-  register(username: $username, email: $email, password: $password) {
-    user { id username email }
-    tokens { access refresh }
+function loadUser(): User | null {
+  const raw = getLS("authUser");
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as User;
+  } catch {
+    return null;
   }
 }
-`;
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUser] = useState<User | null>(() => loadUser());
 
-  const [{ data }, reexecMe] = useQuery({
-    query: ME_QUERY,
-    pause: !hasTokens(),
-    requestPolicy: "cache-and-network",
-  });
+  const [, doLogin] = useMutation(LOGIN_MUTATION);
+  const [, doRegister] = useMutation(REGISTER_MUTATION);
+  const [, doRefresh] = useMutation(REFRESH_TOKEN_MUTATION);
+  const [, doLogout] = useMutation(LOGOUT_MUTATION);
 
-  const [, loginMut] = useMutation(LOGIN_MUT);
-  const [, registerMut] = useMutation(REGISTER_MUT);
+  const isAuthed = Boolean(getAccess()); // ✅ unified source
 
-  useEffect(() => {
-    if (data?.me) setUser(data.me);
-  }, [data]);
-
-  async function login(username: string, password: string) {
-    const res = await loginMut({ username, password });
-    const payload = res.data?.login;
-    if (!payload?.tokens?.access) throw new Error(res.error?.message || "Login failed");
-    setTokens(payload.tokens.access, payload.tokens.refresh);
-    setUser(payload.user);
-    reexecMe({ requestPolicy: "network-only" });
+  function setSession(access: string, refresh: string, u: User) {
+    setTokens(access, refresh); // ✅ unified
+    setLS("authUser", JSON.stringify(u));
+    setLS("userName", u.username);
+    setUser(u);
   }
 
-  async function register(username: string, email: string, password: string) {
-    const res = await registerMut({ username, email, password });
-    const payload = res.data?.register;
-    if (!payload?.tokens?.access) throw new Error(res.error?.message || "Register failed");
-    setTokens(payload.tokens.access, payload.tokens.refresh);
-    setUser(payload.user);
-    reexecMe({ requestPolicy: "network-only" });
-  }
-
-  function logout() {
-    clearTokens();
+  function clearSession() {
+    clearTokens();              // ✅ unified
+    setLS("authUser", null);
+    setLS("userName", null);
     setUser(null);
   }
 
-  const value = useMemo(
-    () => ({
-      user,
-      isAuthed: Boolean(user) || Boolean(getAccess() && getRefresh()),
-      login,
-      register,
-      logout,
-    }),
-    [user]
+  async function login(username: string, password: string) {
+    const res = await doLogin({ username, password });
+    if (res.error) throw new Error(res.error.message);
+
+    const payload = res.data?.login;
+    const u: User | undefined = payload?.user;
+    const tokens = payload?.tokens;
+
+    if (!u || !tokens?.access || !tokens?.refresh) {
+      throw new Error("Login did not return expected user/tokens.");
+    }
+
+    setSession(tokens.access, tokens.refresh, u);
+  }
+
+  async function register(username: string, email: string, password: string) {
+    const res = await doRegister({ username, email, password });
+    if (res.error) throw new Error(res.error.message);
+
+    const payload = res.data?.register;
+    const u: User | undefined = payload?.user;
+    const tokens = payload?.tokens;
+
+    if (!u || !tokens?.access || !tokens?.refresh) {
+      throw new Error("Register did not return expected user/tokens.");
+    }
+
+    setSession(tokens.access, tokens.refresh, u);
+  }
+
+  async function refresh(): Promise<string | null> {
+    const refreshToken = getRefresh(); // ✅ unified
+    if (!refreshToken) return null;
+
+    const res = await doRefresh({ refresh: refreshToken });
+    if (res.error) return null;
+
+    const t = res.data?.refreshToken;
+    if (!t?.access || !t?.refresh) return null;
+
+    setTokens(t.access, t.refresh); // ✅ unified
+    return t.access;
+  }
+
+  async function logout() {
+    const refreshToken = getRefresh(); // ✅ unified
+    try {
+      if (refreshToken) await doLogout({ refresh: refreshToken });
+    } finally {
+      clearSession();
+    }
+  }
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ user, isAuthed, login, register, logout, refresh }),
+    [user, isAuthed]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

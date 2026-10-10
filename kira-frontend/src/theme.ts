@@ -2,27 +2,25 @@ import { createTheme } from "@mui/material/styles";
 
 export const kiraTheme = createTheme({
   palette: {
-    mode: "dark",
-
-    // Softer showroom gray (less “inky”)
-    background: {
-      default: "#171C23", // slightly lighter + cleaner than #1A1F27
-      paper: "rgba(255,255,255,0.06)", // glassy surface instead of solid block
-    },
-
-    // Premium gold
+    mode: "light",
     primary: {
-      main: "#C9A24D",
-      light: "#E0C07A",
-      dark: "#9E7D2C",
+      main: "#171717",
+      light: "#404040",
+      dark: "#090909",
+      contrastText: "#FFFFFF",
     },
-
+    secondary: {
+      main: "#171717",
+    },
+    background: {
+      default: "#F7F7F7",
+      paper: "#FFFFFF",
+    },
     text: {
-      primary: "#F4F6F8",
-      secondary: "rgba(244,246,248,0.74)",
+      primary: "#171717",
+      secondary: "#666666",
     },
-
-    divider: "rgba(244,246,248,0.10)",
+    divider: "#E4E4E4",
   },
 
   typography: {
@@ -36,23 +34,19 @@ export const kiraTheme = createTheme({
       "Arial",
       "sans-serif",
     ].join(","),
-    h4: { fontWeight: 900, letterSpacing: 0.2 },
-    h5: { fontWeight: 800 },
-    button: { textTransform: "none", fontWeight: 800 },
+    h4: { fontWeight: 800, letterSpacing: -0.5 },
+    h5: { fontWeight: 750 },
+    button: { textTransform: "none", fontWeight: 700 },
   },
 
-  shape: { borderRadius: 18 },
+  shape: { borderRadius: 12 },
 
   components: {
     MuiCssBaseline: {
       styleOverrides: {
         body: {
-          // Showroom lighting: softer, higher up, less contrast
-          backgroundImage:
-            "radial-gradient(900px 540px at 16% -12%, rgba(201,162,77,0.10), transparent 60%)," +
-            "radial-gradient(900px 620px at 88% -10%, rgba(255,255,255,0.07), transparent 62%)," +
-            "radial-gradient(1200px 720px at 50% 115%, rgba(0,0,0,0.45), transparent 65%)",
-          backgroundRepeat: "no-repeat",
+          backgroundColor: "#F7F7F7",
+          backgroundImage: "none",
         },
       },
     },
@@ -61,9 +55,11 @@ export const kiraTheme = createTheme({
       styleOverrides: {
         root: {
           backgroundImage: "none",
-          backgroundColor: "rgba(23,28,35,0.72)", // lighter + more glass
-          backdropFilter: "blur(12px)",
-          borderBottom: "1px solid rgba(244,246,248,0.08)",
+          backgroundColor: "rgba(255,255,255,0.94)",
+          color: "#171717",
+          backdropFilter: "blur(14px)",
+          borderBottom: "1px solid #E4E4E4",
+          boxShadow: "none",
         },
       },
     },
@@ -72,10 +68,14 @@ export const kiraTheme = createTheme({
       styleOverrides: {
         root: {
           backgroundImage: "none",
-          backgroundColor: "rgba(255,255,255,0.06)", // matches paper, feels “premium”
-          border: "1px solid rgba(244,246,248,0.10)",
-          boxShadow: "0 18px 60px rgba(0,0,0,0.22)", // less heavy
-          transition: "transform .18s ease, box-shadow .18s ease, border-color .18s ease",
+          backgroundColor: "#FFFFFF",
+          border: "1px solid #E4E4E4",
+          boxShadow: "0 8px 30px rgba(0,0,0,0.06)",
+          transition:
+            "transform .2s ease, box-shadow .2s ease, border-color .2s ease",
+          "&:hover": {
+            boxShadow: "0 14px 40px rgba(0,0,0,0.10)",
+          },
         },
       },
     },
@@ -88,9 +88,9 @@ export const kiraTheme = createTheme({
 
     MuiButton: {
       styleOverrides: {
-        root: { borderRadius: 14 },
+        root: { borderRadius: 10 },
         containedPrimary: {
-          boxShadow: "0 12px 28px rgba(201,162,77,0.18)", // subtle gold glow
+          boxShadow: "0 6px 18px rgba(0,0,0,0.12)",
         },
       },
     },
@@ -98,11 +98,11 @@ export const kiraTheme = createTheme({
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
-          backgroundColor: "rgba(255,255,255,0.04)",
-          borderRadius: 16,
+          backgroundColor: "#FFFFFF",
+          borderRadius: 10,
         },
         notchedOutline: {
-          borderColor: "rgba(244,246,248,0.12)",
+          borderColor: "#D9DEE6",
         },
       },
     },
@@ -110,8 +110,8 @@ export const kiraTheme = createTheme({
     MuiChip: {
       styleOverrides: {
         root: {
-          backgroundColor: "rgba(255,255,255,0.06)",
-          borderColor: "rgba(244,246,248,0.12)",
+          backgroundColor: "#F4F5F7",
+          borderColor: "#E4E4E4",
         },
       },
     },

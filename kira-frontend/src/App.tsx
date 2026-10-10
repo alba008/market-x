@@ -1,45 +1,326 @@
-import { Box, Container, Typography } from "@mui/material";
-import { Routes, Route } from "react-router-dom";
-import AppHeader from "./components/AppHeader";
+// src/App.tsx
 
+import { Box, Typography } from "@mui/material";
+import { Routes, Route, Navigate, Link as RouterLink } from "react-router-dom";
+import { useAuth } from "./contexts/AuthContext";
+// HEADER + FOOTER
+import AppHeader from "./components/AppHeader";
+import Footer from "./components/Footer";
+
+// PAGES
 import ListingDetailPage from "./pages/ListingDetailPage";
 import LoginPage from "./pages/LoginPage";
 import DashboardPage from "./pages/DashboardPage";
-import MarketplaceV2 from "./pages/MarketplaceV2";
 
-// ✅ NEW
-import ExplorePage from "./pages/ExplorePage";
+import MarketplaceLanding from "./pages/MarketplaceLanding";
+import ContactPage from "./pages/ContactPage";
+import RegisterPage from "./pages/RegisterPage";
+import ResetPassword from "./pages/ResetPassword";
+import ForgotPasswordPage from "./pages/ForgotPasswordPage";
+
+import DealerListingsPage from "./pages/dealer/DealerListingsPage";
+import DealerPostListingsPage from "./pages/dealer/DealerPostListingPage";
+import DealerListingEditPage from "./pages/dealer/DealerListingEditPage";
+import DealerLeadsPage from "./pages/dealer/DealerLeadsPage";
+import DealerImagesPage from "./pages/dealer/DealerImagesPage";
+import DealerProfilePage from "./pages/dealer/DealerProfilePage";
+import DealerOnboardingPage from "./pages/dealer/DealerOnboardingPage";
+
+import BlogIndexPage from "./pages/BlogIndexPage";
+import BlogPostPage from "./pages/BlogPostPage";
+
+import DealerNotificationsPage from "./pages/dealer/DealerNotificationsPage";
+import DealerSettingsPage from "./pages/dealer/DealerSettingsPage";
+
 import ListingsPage from "./pages/ListingsPage";
 
+// MOBILE FOOTER ICONS
+import HomeRoundedIcon from "@mui/icons-material/HomeRounded";
+import TravelExploreRoundedIcon from "@mui/icons-material/TravelExploreRounded";
+import AddCircleRoundedIcon from "@mui/icons-material/AddCircleRounded";
+import ArticleRoundedIcon from "@mui/icons-material/ArticleRounded";
+import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
+
 export default function App() {
+
+  const { user } = useAuth();
+
+
   return (
-    <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+    <Box
+      sx={{
+        minHeight: "100vh",
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      {/* HEADER */}
       <AppHeader />
 
-      <Box sx={{ flex: 1 }}>
+      {/* MAIN CONTENT */}
+      <Box
+        component="main"
+        sx={{
+          flex: 1,
+          width: "100%",
+        }}
+      >
         <Routes>
-          <Route path="/" element={<MarketplaceV2 />} />
-          <Route path="/marketplace-v2" element={<MarketplaceV2 />} />
+          {/* HOME */}
+          <Route path="/" element={<MarketplaceLanding />} />
 
-          {/* ✅ NEW */}
-          <Route path="/explore" element={<ExplorePage />} />
-          <Route path="/listings" element={<ListingsPage />} />
+          {/* MARKETPLACE */}
+          <Route path="/marketplace" element={<ListingsPage />} />
 
-          {/* keep your existing detail route */}
+          <Route path="/explore" element={<Navigate to="/marketplace" replace />} />
+
+          <Route path="/listings" element={<Navigate to="/marketplace" replace />} />
+
+          {/* LISTING DETAIL */}
           <Route path="/listing/:id" element={<ListingDetailPage />} />
 
+          {/* DEALER */}
+          <Route
+            path="/dealer/listings"
+            element={<DealerListingsPage />}
+          />
+
+          <Route
+            path="/dealer/listings/new"
+            element={<DealerPostListingsPage />}
+          />
+
+          <Route
+            path="/dealer/listings/:id/edit"
+            element={<DealerListingEditPage />}
+          />
+
+          <Route
+            path="/dealer/leads"
+            element={<DealerLeadsPage />}
+          />
+
+          <Route
+            path="/dealer/images"
+            element={<DealerImagesPage />}
+          />
+
+          <Route
+            path="/dealer/profile"
+            element={<DealerProfilePage />}
+          />
+
+          <Route
+            path="/dealer/onboarding"
+            element={<DealerOnboardingPage />}
+          />
+
+          {/* DASHBOARD EXTRA */}
+          <Route
+            path="/dealer/notifications"
+            element={<DealerNotificationsPage />}
+          />
+
+          <Route
+            path="/dealer/settings"
+            element={<DealerSettingsPage />}
+          />
+
+          {/* AUTH */}
+          <Route path="/register" element={<RegisterPage />} />
+
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/dashboard" element={<DashboardPage />} />
+
+          <Route
+            path="/forgot-password"
+            element={<ForgotPasswordPage />}
+          />
+
+          <Route
+            path="/reset-password/:token"
+            element={<ResetPassword />}
+          />
+
+          {/* DASHBOARD */}
+          <Route
+            path="/dashboard"
+            element={<DashboardPage />}
+          />
+
+          {/* BLOG */}
+          <Route path="/blog" element={<BlogIndexPage />} />
+
+          <Route
+            path="/blog/:slug"
+            element={<BlogPostPage />}
+          />
+
+          {/* CONTACT */}
+          <Route path="/contact" element={<ContactPage />} />
         </Routes>
       </Box>
 
-      <Box sx={{ py: 3, borderTop: "1px solid rgba(244,246,248,0.10)" }}>
-        <Container>
-          <Typography variant="body2" color="text.secondary">
-            © {new Date().getFullYear()} Makutanoni — trusted vehicle marketplace
-          </Typography>
-        </Container>
+      {/* ========================= */}
+      {/* DESKTOP FOOTER */}
+      {/* ========================= */}
+
+      <Box
+  sx={{
+    display: { xs: "none", md: "block" },
+
+    position: "relative",
+
+    zIndex: 20,
+
+    backgroundColor: "#111",
+
+    borderTop:
+      "1px solid rgba(255,255,255,0.06)",
+
+    boxShadow: "none",
+
+    overflow: "hidden",
+
+    "&::before": {
+      content: '""',
+
+      position: "absolute",
+
+      top: 0,
+      left: 0,
+      right: 0,
+
+      height: 1,
+
+      background:
+        "rgba(255,255,255,0.05)",
+
+      zIndex: 1,
+    },
+  }}
+>
+  <Footer />
+</Box>
+
+      {/* ========================= */}
+      {/* MOBILE BOTTOM NAV */}
+      {/* ========================= */}
+
+      <Box
+        sx={{
+          display: { xs: "flex", md: "none" },
+
+          position: "fixed",
+          bottom: 0,
+          left: 0,
+
+          width: "100%",
+          height: 70,
+
+          zIndex: 2000,
+
+          backdropFilter: "blur(20px)",
+
+          background: "rgba(0,0,0,0.92)",
+
+          borderTop: "1px solid rgba(255,255,255,0.08)",
+
+          alignItems: "center",
+          justifyContent: "space-around",
+
+          px: 1.5,
+        }}
+      >
+        {[
+          {
+            label: "Home",
+            path: "/",
+            icon: <HomeRoundedIcon />,
+          },
+
+          {
+            label: "Explore",
+            path: "/marketplace",
+            icon: <TravelExploreRoundedIcon />,
+          },
+
+          {
+            label: "Sell",
+            path: user ? "/dealer/listings/new" : "/login",
+            icon: <AddCircleRoundedIcon />,
+          },
+
+          {
+            label: "Blog",
+            path: "/blog",
+            icon: <ArticleRoundedIcon />,
+          },
+
+          {
+            label: user ? "Dashboard" : "Login",
+            path: user ? "/dashboard" : "/login",
+            icon: <PersonRoundedIcon />,
+          },
+        ].map((item) => (
+          <Box
+            key={item.label}
+            component={RouterLink}
+            to={item.path}
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+
+              alignItems: "center",
+              justifyContent: "center",
+
+              textDecoration: "none",
+
+              color: "rgba(255,255,255,0.75)",
+
+              transition: "all 0.2s ease",
+
+              "&:hover": {
+                color: "#fff",
+                transform: "translateY(-2px)",
+              },
+            }}
+          >
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+
+                mb: 0.3,
+
+                "& svg": {
+                  fontSize: 28,
+                },
+              }}
+            >
+              {item.icon}
+            </Box>
+
+            <Typography
+              sx={{
+                fontSize: "0.70rem",
+                fontWeight: 700,
+                lineHeight: 1,
+              }}
+            >
+              {item.label}
+            </Typography>
+          </Box>
+        ))}
       </Box>
+
+      {/* MOBILE SPACING */}
+      <Box
+        sx={{
+          display: { xs: "block", md: "none" },
+          height: 70,
+        }}
+      />
     </Box>
   );
 }

@@ -1,26 +1,25 @@
+// src/components/MarketplaceHero.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "urql";
-import {
-  Box,
-  Button,
-  Chip,
-  Container,
-  Stack,
-  Typography,
-  Skeleton,
-} from "@mui/material";
+import { Box, Chip, Container, Stack, Typography, Skeleton,} from "@mui/material";
 import LocalFireDepartmentRoundedIcon from "@mui/icons-material/LocalFireDepartmentRounded";
-import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
-import { useNavigate } from "react-router-dom";
+
 
 const GOLD = "#C9A24D";
 const TEXT = "rgba(244,246,248,.96)";
-const DIM = "rgba(244,246,248,.70)";
 const BORDER = "rgba(244,246,248,.12)";
 
-const HERO_FEATURED_V2 = `
-query HeroFeaturedV2($limit: Int!, $offset: Int!, $filters: ListingsV2FilterInput) {
-  listingsPageV2(pagination:{limit:$limit, offset:$offset}, filters: $filters) {
+const DEBUG_MEDIA =
+  String((import.meta as any).env?.VITE_DEBUG_MEDIA ?? "false").toLowerCase() === "true";
+
+/**
+ * ✅ V1 schema (current backend):
+ * - listingsPage
+ * - ListingsFilterInput
+ */
+const HERO_FEATURED_QUERY = `
+query HeroFeatured($limit: Int!, $offset: Int!, $filters: ListingsFilterInput) {
+  listingsPage(pagination: { limit: $limit, offset: $offset }, filters: $filters) {
     totalCount
     results {
       id
@@ -32,111 +31,119 @@ query HeroFeaturedV2($limit: Int!, $offset: Int!, $filters: ListingsV2FilterInpu
       region
       country
       isFeatured
-      category { name slug }
       images { thumbnailUrl imageUrl isCover sortOrder }
     }
   }
 }
 `;
 
-function money(n: any, currency = "USD") {
+type HeroImage = {
+  thumbnailUrl?: string | null;
+  imageUrl?: string | null;
+  isCover?: boolean | null;
+  sortOrder?: number | null;
+};
+
+type HeroListing = {
+  id: string;
+  title?: string | null;
+  slug?: string | null;
+  price?: number | string | null;
+  currency?: string | null;
+  city?: string | null;
+  region?: string | null;
+  country?: string | null;
+  isFeatured?: boolean | null;
+  images?: HeroImage[] | null;
+};
+
+function money(n: unknown, currency = "USD") {
   if (n == null) return "—";
   const val = Number(n);
   if (!Number.isFinite(val)) return String(n);
   try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(val);
+    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(val);
   } catch {
-    return `${val}`;
+    return `${currency} ${val}`;
   }
 }
 
+/**
+ * ✅ Robust media URL resolver
+ */
 function resolveMediaUrl(raw?: string | null) {
-  const url = (raw || "").trim();
-  if (!url) return "";
-  if (/^https?:\/\//i.test(url)) return url;
+  const raw0 = (raw || "").trim();
+  if (!raw0) return "";
+  if (/^https?:\/\//i.test(raw0)) return raw0;
 
-  const explicitBase =
-    (import.meta as any).env?.VITE_MEDIA_BASE_URL ||
-    (import.meta as any).env?.VITE_BACKEND_URL ||
-    "";
+  let path = raw0;
+  if (!path.startsWith("/")) path = `/${path}`;
 
-  if (explicitBase) {
-    return `${String(explicitBase).replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
-  }
+  const env = (import.meta as any).env || {};
+  const explicitBase = String(env.VITE_MEDIA_BASE_URL || env.VITE_BACKEND_URL || "").trim();
 
-  const gql = String((import.meta as any).env?.VITE_GRAPHQL_URL || "").trim();
-  if (gql) {
-    const base = gql.replace(/\/graphql\/?$/i, "");
-    if (base && /^https?:\/\//i.test(base)) {
-      return `${base.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
-    }
-  }
+  const gql = String(env.VITE_GRAPHQL_URL || "").trim();
+  const derivedBase = gql ? gql.replace(/\/graphql\/?$/i, "") : "";
+  const base = explicitBase || (derivedBase && /^https?:\/\//i.test(derivedBase) ? derivedBase : "");
 
-  return url;
+  const knownPrefix =
+    path.startsWith("/media/") || path.startsWith("/uploads/") || path.startsWith("/static/");
+
+  if (!knownPrefix) path = `/media${path}`;
+
+  if (!base) return path;
+  return `${base.replace(/\/+$/, "")}${path}`;
 }
 
-function pickCoverImage(images: any[] | undefined | null) {
-  const imgs = images || [];
-  const cover =
-    imgs.find((im) => im?.isCover && (im?.thumbnailUrl || im?.imageUrl)) ||
-    imgs.find((im) => im?.thumbnailUrl || im?.imageUrl) ||
-    imgs[0];
+function pickBestImage(images?: HeroImage[] | null) {
+  const imgs = Array.isArray(images) ? images : [];
+  const sorted = [...imgs].sort((a, b) => (a?.sortOrder ?? 0) - (b?.sortOrder ?? 0));
 
-  return resolveMediaUrl(cover?.thumbnailUrl || cover?.imageUrl || "");
+  const coverImg = sorted.find((im) => im?.isCover && im?.imageUrl)?.imageUrl;
+  if (coverImg) return resolveMediaUrl(coverImg);
+
+  const anyImg = sorted.find((im) => im?.imageUrl)?.imageUrl;
+  if (anyImg) return resolveMediaUrl(anyImg);
+
+  const coverThumb = sorted.find((im) => im?.isCover && im?.thumbnailUrl)?.thumbnailUrl;
+  if (coverThumb) return resolveMediaUrl(coverThumb);
+
+  const anyThumb = sorted.find((im) => im?.thumbnailUrl)?.thumbnailUrl;
+  if (anyThumb) return resolveMediaUrl(anyThumb);
+
+  return "";
 }
 
 export default function MarketplaceHero() {
-  const nav = useNavigate();
-
-  // rotation index
   const [i, setI] = useState(0);
 
-  const variables = useMemo(
-    () => ({ limit: 10, offset: 0, filters: { featuredOnly: true } }),
-    []
-  );
+  // ✅ track image load state
+  const [imgLoad, setImgLoad] = useState<"idle" | "ok" | "error">("idle");
+  const [imgErr, setImgErr] = useState<string>("");
 
-  /**
-   * ✅ IMPORTANT CHANGE:
-   * urql useQuery does NOT support pollInterval (in your current types),
-   * so we use a controlled setInterval + reexecuteQuery.
-   */
-  const [{ data, fetching }, reexec] = useQuery({
-    query: HERO_FEATURED_V2,
+  const variables = useMemo(() => ({ limit: 10, offset: 0, filters: { featuredOnly: true } }), []);
+
+  const [{ data, fetching, error }, reexec] = useQuery({
+    query: HERO_FEATURED_QUERY,
     variables,
     requestPolicy: "network-only",
   });
 
-  const featured = data?.listingsPageV2?.results ?? [];
+  const featured: HeroListing[] = data?.listingsPage?.results ?? [];
 
-  // For stable dependency (avoid re-render loops)
-  const featuredKey = useMemo(
-    () => featured.map((x: any) => x?.id).filter(Boolean).join("|"),
-    [featured]
-  );
+  const featuredKey = useMemo(() => featured.map((x) => x?.id).filter(Boolean).join("|"), [featured]);
 
-  // ✅ reset index safely when list changes
-  useEffect(() => {
-    setI(0);
-  }, [featuredKey]);
+  useEffect(() => setI(0), [featuredKey]);
 
-  // ✅ rotate only if we have 2+ items
   useEffect(() => {
     if (featured.length <= 1) return;
-    const t = setInterval(() => {
-      setI((x) => (x + 1) % featured.length);
-    }, 4500);
-    return () => clearInterval(t);
+    const t = window.setInterval(() => setI((x) => (x + 1) % featured.length), 4800);
+    return () => window.clearInterval(t);
   }, [featured.length]);
 
-  // ✅ polling: refresh results periodically (admin changes show up)
   const pollingRef = useRef<number | null>(null);
   useEffect(() => {
-    // poll every 8s
-    pollingRef.current = window.setInterval(() => {
-      reexec({ requestPolicy: "network-only" });
-    }, 8000);
-
+    pollingRef.current = window.setInterval(() => reexec({ requestPolicy: "network-only" }), 9000);
     return () => {
       if (pollingRef.current) window.clearInterval(pollingRef.current);
       pollingRef.current = null;
@@ -144,9 +151,26 @@ export default function MarketplaceHero() {
   }, [reexec]);
 
   const active = featured.length ? featured[Math.min(i, featured.length - 1)] : null;
-  const heroImg = active ? pickCoverImage(active.images) : "";
-  const categoryName = active?.category?.name || "Featured";
-  const location = [active?.city, active?.region, active?.country].filter(Boolean).join(", ");
+  const heroImg = active ? pickBestImage(active.images) : "";
+
+  useEffect(() => {
+    setImgLoad("idle");
+    setImgErr("");
+  }, [heroImg, active?.id]);
+
+  useEffect(() => {
+    if (!DEBUG_MEDIA) return;
+    // eslint-disable-next-line no-console
+    console.log("[Hero] gqlError:", error?.message || null);
+    // eslint-disable-next-line no-console
+    console.log("[Hero] featured:", featured.length, featured.map((x) => x.id));
+    // eslint-disable-next-line no-console
+    console.log("[Hero] active:", active?.id, active?.title);
+    // eslint-disable-next-line no-console
+    console.log("[Hero] raw images:", active?.images);
+    // eslint-disable-next-line no-console
+    console.log("[Hero] resolved heroImg:", heroImg);
+  }, [error?.message, featuredKey, active?.id, heroImg]);
 
   return (
     <Box
@@ -154,7 +178,7 @@ export default function MarketplaceHero() {
         position: "relative",
         borderBottom: `1px solid ${BORDER}`,
         overflow: "hidden",
-        bgcolor: "#1A1F27",
+        bgcolor: "#0F131A",
       }}
     >
       {/* background image */}
@@ -163,140 +187,178 @@ export default function MarketplaceHero() {
           position: "absolute",
           inset: 0,
           backgroundImage: heroImg ? `url("${heroImg}")` : "none",
-          backgroundSize: "cover",
+          backgroundSize: { xs: "cover", sm: "cover", md: "contain" },
+          backgroundRepeat: "no-repeat",
           backgroundPosition: "center",
-          transform: "scale(1.02)",
+          transform: "none",
+          opacity: 0.5,
+          filter: "contrast(1.52) saturate(1.08)",
         }}
       />
+
+      {/* Probe image load */}
+      {heroImg ? (
+        <Box
+          component="img"
+          src={heroImg}
+          alt=""
+          aria-hidden
+          onLoad={() => setImgLoad("ok")}
+          onError={() => {
+            setImgLoad("error");
+            setImgErr("Image failed to load (check DevTools → Network for 404/CORS).");
+          }}
+          sx={{ position: "absolute", width: 1, height: 2, opacity: 0.5, pointerEvents: "none" }}
+        />
+      ) : null}
 
       {/* overlay */}
-      <Box
-        sx={{
-          position: "absolute",
-          inset: 0,
-          background:
-            "radial-gradient(1200px 600px at 20% 20%, rgba(201,162,77,.22), transparent 55%)," +
-            "linear-gradient(90deg, rgba(0,0,0,.74) 0%, rgba(0,0,0,.52) 45%, rgba(0,0,0,.22) 100%)," +
-            "linear-gradient(180deg, rgba(0,0,0,.30) 0%, rgba(0,0,0,.55) 100%)",
-        }}
-      />
+     
 
-      <Container sx={{ position: "relative", py: { xs: 4, md: 6 } }}>
-        <Stack spacing={2.1} sx={{ maxWidth: 900 }}>
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: "wrap" }} useFlexGap>
-            <Chip
-              icon={<LocalFireDepartmentRoundedIcon fontSize="small" />}
-              label="Featured placements"
-              size="small"
-              sx={{
-                bgcolor: "rgba(201,162,77,.18)",
-                border: "1px solid rgba(201,162,77,.24)",
-                color: TEXT,
-                ".MuiChip-icon": { color: GOLD },
-              }}
-            />
-            <Typography sx={{ color: DIM, fontSize: 13 }}>
-              Paid listings get the hero spotlight • All categories
-            </Typography>
-          </Stack>
+<Container
+  sx={{
+    position: "relative",
+    py: { xs: 3, sm: 4, md: 6 },
+    minHeight: { xs: 280, sm: 320, md: 420 },
+    display: "flex",
+    alignItems: "stretch", // ✅ let us control vertical placement
+  }}
+>
+  <Box
+    sx={{
+      width: "100%",
+      maxWidth: 980,
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "space-between", // ✅ top / middle / bottom
+      minHeight: { xs: 280, sm: 320, md: 420 },
+    }}
+  >
+    {/* TOP: Debug + Featured pill */}
+    <Box>
+      {DEBUG_MEDIA ? (
+        <Box
+          sx={{
+            mb: 1.2,
+            p: 1.2,
+            borderRadius: 1,
+            border: "1px solid rgba(244,246,248,0.16)",
+            background: "rgba(0,0,0,0.65)",
+            color: "rgba(244,246,248,0.92)",
+            fontSize: 12,
+            maxWidth: 560,
+          }}
+        >
+          <div>
+            <b>Hero Debug</b>
+          </div>
+          <div>
+            fetching: {String(fetching)} | gqlError: {error?.message || "none"}
+          </div>
+          <div>featuredCount: {featured.length}</div>
+          <div>activeId: {active?.id || "none"}</div>
+          <div>heroImg: {heroImg || "EMPTY"}</div>
+          <div>
+            imgLoad: {imgLoad}
+            {imgErr ? ` • ${imgErr}` : ""}
+          </div>
+        </Box>
+      ) : null}
 
-          <Typography
-            variant="h3"
-            sx={{
-              color: TEXT,
-              fontWeight: 950,
-              lineHeight: 1.05,
-              letterSpacing: 0.2,
-              fontSize: { xs: 32, sm: 40, md: 46 },
-            }}
-          >
-            {fetching && !featured.length ? (
-              <Skeleton width={420} />
-            ) : active ? (
-              active.title
-            ) : (
-              "Discover premium listings"
-            )}
-          </Typography>
+      <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+        <Chip
+          icon={<LocalFireDepartmentRoundedIcon fontSize="small" />}
+          label="Featured"
+          size="small"
+          sx={{
+            bgcolor: "rgba(201,162,77,.18)",
+            border: "1px solid rgba(201,162,77,.26)",
+            color: TEXT,
+            fontWeight: 900,
+            ".MuiChip-icon": { color: GOLD },
+          }}
+        />
+      </Stack>
+    </Box>
+    {/* HERO CONTENT */}
+    <Box
+     sx={{
+    position: "absolute",
+    inset: 0,
+    zIndex: 3,
+    display: "flex",
+    flexDirection: "column",
+    justifyContent: "flex-end",
+    alignItems: "flex-start",
+    px: { xs: 2, sm: 4, md: 6 },
+    pb: { xs: 2, sm: 3, md: 5 },
+    background:
+      "linear-gradient(to top, rgba(0,0,0,.78) 0%, rgba(0,0,0,.45) 35%, rgba(0,0,0,.12) 65%, rgba(0,0,0,.04) 100%)",
+  }}
+>
+  {/* TITLE + PRICE */}
+  <Box
+    sx={{
+      maxWidth: { xs: "95%", md: 620 },
+    }}
+  >
+    <Typography
+      sx={{
+        color: TEXT,
+        fontWeight: 1000,
+        lineHeight: 1.02,
+        letterSpacing: 0.1,
+        fontSize: {
+          xs: 12,
+          sm: 18,
+          md: 24,
+          lg: 24,
+        },
+        textShadow: "0 6px 24px rgba(0,0,0,0.65)",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        display: "-webkit-box",
+        WebkitLineClamp: 2,
+        WebkitBoxOrient: "vertical",
+      }}
+    >
+      {fetching && !featured.length ? (
+        <Skeleton
+          width={420}
+          sx={{ bgcolor: "rgba(255,255,255,.18)" }}
+        />
+      ) : (
+        active?.title || "Discover premium listings"
+      )}
+    </Typography>
 
-          <Typography sx={{ color: DIM, maxWidth: 760 }}>
-            {active ? (
-              <>
-                <b style={{ color: TEXT }}>{categoryName}</b>
-                {location ? ` • ${location}` : ""} • {money(active.price, active.currency)}
-              </>
-            ) : (
-              "Your multi-category marketplace. Mark a listing as Featured to appear here."
-            )}
-          </Typography>
+    <Typography
+      sx={{
+        mt: 1,
+        color: TEXT,
+        fontWeight: 1000,
+        lineHeight: 1,
+        fontSize: {
+          xs: 12,
+          sm: 20,
+          md: 24,
+          lg: 24
+        },
+        textShadow: "0 4px 18px rgba(0,0,0,.55)",
+      }}
+    >
+      {active?.price != null
+        ? money(active.price, active.currency || "USD")
+        : "Browse top featured listings"}
+    </Typography>
+  </Box>
+</Box>
+</Box>
+</Container>
 
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.2}>
-            <Button
-              variant="contained"
-              endIcon={<ArrowForwardRoundedIcon />}
-              onClick={() => nav("/marketplace-v2")}
-              sx={{
-                bgcolor: "rgba(201,162,77,.22)",
-                color: TEXT,
-                borderRadius: 3,
-                px: 2.2,
-                "&:hover": { bgcolor: "rgba(201,162,77,.28)" },
-              }}
-            >
-              Browse marketplace
-            </Button>
 
-            {active ? (
-              <Button
-                variant="outlined"
-                onClick={() => nav(`/m/v2/${active.slug}`)}
-                sx={{
-                  borderColor: "rgba(244,246,248,.18)",
-                  color: TEXT,
-                  borderRadius: 3,
-                  px: 2.2,
-                }}
-              >
-                View featured item
-              </Button>
-            ) : null}
-          </Stack>
-
-          {/* thumbnails */}
-          {featured.length > 1 ? (
-            <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: "wrap" }} useFlexGap>
-              {featured.slice(0, 7).map((x: any, idx: number) => (
-                <Box
-                  key={x.id}
-                  onClick={() => setI(idx)}
-                  role="button"
-                  tabIndex={0}
-                  style={{ cursor: "pointer" }}
-                >
-                  <Box
-                    sx={{
-                      width: 48,
-                      height: 34,
-                      borderRadius: 2,
-                      border: `1px solid ${
-                        idx === i ? "rgba(201,162,77,.55)" : "rgba(244,246,248,.14)"
-                      }`,
-                      overflow: "hidden",
-                      backgroundColor: "rgba(255,255,255,.06)",
-                      backgroundImage: `url("${pickCoverImage(x.images)}")`,
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
-                      opacity: idx === i ? 1 : 0.75,
-                      transition: "opacity .15s ease, transform .15s ease, border-color .15s ease",
-                      "&:hover": { opacity: 1, transform: "translateY(-1px)" },
-                    }}
-                  />
-                </Box>
-              ))}
-            </Stack>
-          ) : null}
-        </Stack>
-      </Container>
+      {/* target for smooth scroll from hero button */}
+      <Box data-hero-target="marketplace-filters" sx={{ position: "absolute", bottom: 0 }} />
     </Box>
   );
 }
