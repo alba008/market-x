@@ -37,7 +37,12 @@ const LANDING_LISTINGS_QUERY = `
   }
 `;
 
-type Category = { id: string; name: string; slug: string };
+type Category = {
+  id: string;
+  name: string;
+  slug: string;
+  representativeImageUrl?: string | null;
+};
 type ListingImage = {
   thumbnailUrl?: string | null;
   imageUrl?: string | null;
@@ -124,23 +129,16 @@ export default function MarketplaceLanding() {
       return true;
     }).slice(0, 6);
   }, [featured, recent]);
-  const categoryImages = useMemo(() => {
-    const images = new Map<string, string>();
-
-    for (const listing of [...featured, ...recent]) {
-      const slug = listing.category?.slug;
-      const image = listingImage(listing.images);
-
-      if (slug && image && !images.has(slug)) {
-        images.set(slug, image);
-      }
-    }
-
-    return Array.from(images, ([categorySlug, imageUrl]) => ({
-      categorySlug,
-      imageUrl,
-    }));
-  }, [featured, recent]);
+  const categoryImages = useMemo(
+    () =>
+      categories
+        .filter((category) => category.representativeImageUrl)
+        .map((category) => ({
+          categorySlug: category.slug,
+          imageUrl: resolveMediaUrl(category.representativeImageUrl),
+        })),
+    [categories]
+  );
 
   const discoverListings = useMemo(() => {
     const existingIds = new Set(listings.map((item) => item.id));

@@ -6,6 +6,7 @@ export const CATEGORIES_QUERY = gql`
       id
       name
       slug
+      representativeImageUrl
     }
   }
 `;

@@ -229,6 +229,27 @@ class CategoryType:
     slug: strawberry.auto
     created_at: strawberry.auto
 
+    @strawberry.field
+    def representative_image_url(self, info: Info) -> Optional[str]:
+        image = (
+            ListingImage.objects
+            .filter(
+                listing__category_id=self.id,
+                listing__status=ListingStatus.PUBLISHED,
+            )
+            .exclude(image="")
+            .order_by("-is_cover", "sort_order", "-listing__created_at", "id")
+            .first()
+        )
+
+        if not image:
+            return None
+
+        try:
+            return _abs_url(info, (image.thumbnail or image.image).url)
+        except (ValueError, OSError):
+            return None
+
 
 @strawberry_django.type(CategoryAttribute)
 class CategoryAttributeType:
