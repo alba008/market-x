@@ -30,7 +30,7 @@ import {
       <Box
         component="footer"
         sx={{
-          mt: 8,
+          mt: 0,
           background:
             "linear-gradient(180deg, #FAFAFA 0%, #F3F4F6 100%)",
           color: "#171717",

@@ -3,7 +3,7 @@ import { Box, Card, IconButton, Typography } from "@mui/material";
 import CategoryRoundedIcon from "@mui/icons-material/CategoryRounded";
 import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
-import { useNavigate } from "react-router-dom";
+
 
 type Category = {
   id: string;
@@ -19,6 +19,8 @@ type CategoryImage = {
 type Props = {
   categories: Category[];
   categoryImages?: CategoryImage[];
+  selectedCategory?: string;
+  onSelectCategory?: (slug: string) => void;
 };
 
 const fallbackImages: { match: RegExp; path: string }[] = [
@@ -34,8 +36,9 @@ const fallbackImages: { match: RegExp; path: string }[] = [
 export default function MarketCategoryTiles({
   categories,
   categoryImages = [],
+  selectedCategory = "",
+  onSelectCategory,
 }: Props) {
-  const navigate = useNavigate();
   const scroller = useRef<HTMLDivElement>(null);
 
   function scroll(direction: number) {
@@ -92,20 +95,18 @@ export default function MarketCategoryTiles({
             <Card
               key={category.id}
               component="button"
-              onClick={() =>
-                navigate(
-                  `/listings?category=${encodeURIComponent(category.slug)}`
-                )
-              }
+              onClick={() => onSelectCategory?.(
+                selectedCategory === category.slug ? "" : category.slug
+              )}
               sx={{
                 flex: "0 0 auto",
-                width: { xs: 118, sm: 135, md: 150 },
+                width: { xs: 96, sm: 112, md: 124 },
                 p: 0,
                 textAlign: "left",
-                borderRadius: 2,
-                overflow: "hidden",
+                borderRadius: 3,
+                overflow: "visible",
                 cursor: "pointer",
-                border: "1px solid #E4E4E4",
+                border: "none",
                 bgcolor: "#fff",
                 font: "inherit",
                 scrollSnapAlign: "start",
@@ -116,7 +117,14 @@ export default function MarketCategoryTiles({
             >
               <Box
                 sx={{
-                  height: { xs: 82, sm: 95, md: 105 },
+                  height: { xs: 86, sm: 100, md: 110 },
+                  width: { xs: 86, sm: 100, md: 110 },
+                  mx: "auto",
+                  mt: 1,
+                  borderRadius: "50%",
+                  border: selectedCategory === category.slug
+                    ? "3px solid #B58B35"
+                    : "2px solid #E8E8E8",
                   bgcolor: "#ECECEC",
                   display: "grid",
                   placeItems: "center",
@@ -148,7 +156,7 @@ export default function MarketCategoryTiles({
                 )}
               </Box>
 
-              <Box sx={{ px: 1.2, py: 1.1 }}>
+              <Box sx={{ px: 0.5, py: 1.1, textAlign: "center" }}>
                 <Typography
                   sx={{
                     fontSize: { xs: 11, md: 12.5 },

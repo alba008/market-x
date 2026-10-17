@@ -49,6 +49,9 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 
+CORS_ALLOW_CREDENTIALS = DEBUG
+
+
 CSRF_TRUSTED_ORIGINS = [
     o.strip()
     for o in os.getenv(
@@ -75,6 +78,7 @@ INSTALLED_APPS = [
     "accounts.apps.AccountsConfig",
     "market",
     "leads",
+    "opportunities",
 ]
 
 MIDDLEWARE = [

@@ -19,7 +19,24 @@ from .models import (
 
 @admin.action(description="✅ Approve selected (keeps current status)")
 def approve_selected(modeladmin, request, queryset):
-    updated = queryset.update(moderation_status=ModerationStatus.APPROVED)
+    # MAKUTANONI_V2_ADMIN_APPROVAL_GUARD_V1
+    # V2 listings require formal submission before approval.
+    # V1 listings retain their existing approval workflow.
+    if queryset.model is Listing:
+        eligible = queryset.filter(submitted_at__isnull=False)
+        updated = eligible.update(
+            moderation_status=ModerationStatus.APPROVED
+        )
+        skipped = queryset.count() - updated
+        modeladmin.message_user(
+            request,
+            f"Approved: {updated}. Skipped: {skipped} (not submitted)."
+        )
+        return
+
+    updated = queryset.update(
+        moderation_status=ModerationStatus.APPROVED
+    )
     modeladmin.message_user(request, f"Approved: {updated}")
 
 
@@ -40,6 +57,13 @@ def reject_selected(modeladmin, request, queryset):
 def approve_and_publish(modeladmin, request, queryset):
     ok, skipped = 0, 0
     for obj in queryset:
+        # MAKUTANONI_V2_ADMIN_SUBMISSION_GUARD_V1
+        # V2 listings must be formally submitted before approval/publication.
+        # Preserve the existing V1 workflow.
+        if isinstance(obj, Listing) and obj.submitted_at is None:
+            skipped += 1
+            continue
+
         try:
             obj.moderation_status = ModerationStatus.APPROVED
             obj.status = ListingStatus.PUBLISHED
@@ -169,8 +193,19 @@ class ListingAdmin(admin.ModelAdmin):
     inlines = [ListingImageInline, ListingAttributeValueInline]
     ordering = ("-created_at",)
 
+    # MAKUTANONI_V2_ADMIN_FORM_LIFECYCLE_GUARD_V1
+    # Lifecycle fields are controlled by submission/review actions.
+    # Display their values, but prevent direct form editing.
+    readonly_fields = (
+        "status",
+        "moderation_status",
+        "submitted_at",
+    )
+
     # Quick edits
-    list_editable = ("status", "moderation_status", "is_featured")
+    # MAKUTANONI_V2_ADMIN_QUICK_EDIT_GUARD_V1
+    # Publication and moderation must use controlled review actions.
+    list_editable = ("is_featured",)
 
     actions = [
         approve_selected,

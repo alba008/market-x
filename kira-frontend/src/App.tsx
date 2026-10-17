@@ -1,5 +1,6 @@
 // src/App.tsx
 
+import DealerSellStudioPage from "./pages/dealer/DealerSellStudioPage";
 import { Box, Typography } from "@mui/material";
 import { Routes, Route, Navigate, Link as RouterLink } from "react-router-dom";
 import { useAuth } from "./contexts/AuthContext";
@@ -33,6 +34,10 @@ import DealerNotificationsPage from "./pages/dealer/DealerNotificationsPage";
 import DealerSettingsPage from "./pages/dealer/DealerSettingsPage";
 
 import ListingsPage from "./pages/ListingsPage";
+import OpportunitiesPage from "./pages/OpportunitiesPage";
+import OpportunityDetailPage from "./pages/OpportunityDetailPage";
+import ManagementDashboard from "./management/ManagementDashboard";
+import { useManagementAccess } from "./management/useManagementAccess";
 
 // MOBILE FOOTER ICONS
 import HomeRoundedIcon from "@mui/icons-material/HomeRounded";
@@ -44,6 +49,7 @@ import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
 export default function App() {
 
   const { user } = useAuth();
+  const { isManagement, loading: managementLoading } = useManagementAccess();
 
 
   return (
@@ -71,6 +77,9 @@ export default function App() {
 
           {/* MARKETPLACE */}
           <Route path="/marketplace" element={<ListingsPage />} />
+          <Route path="/opportunities" element={<OpportunitiesPage />} />
+          <Route path="/opportunities/:slug" element={<OpportunityDetailPage />} />
+          <Route path="/management" element={<ManagementDashboard />} />
 
           <Route path="/explore" element={<Navigate to="/marketplace" replace />} />
 
@@ -85,7 +94,13 @@ export default function App() {
             element={<DealerListingsPage />}
           />
 
-          <Route
+
+            {/* SELL STUDIO PREVIEW */}
+            <Route
+              path="/dealer/sell-studio"
+              element={<DealerSellStudioPage />}
+            />
+<Route
             path="/dealer/listings/new"
             element={<DealerPostListingsPage />}
           />
@@ -172,7 +187,7 @@ export default function App() {
 
     zIndex: 20,
 
-    backgroundColor: "#111",
+    backgroundColor: "#FAFAFA",
 
     borderTop:
       "1px solid rgba(255,255,255,0.06)",
@@ -246,7 +261,7 @@ export default function App() {
 
           {
             label: "Sell",
-            path: user ? "/dealer/listings/new" : "/login",
+            path: user ? "/dealer/sell-studio" : "/login",
             icon: <AddCircleRoundedIcon />,
           },
 
@@ -258,14 +273,16 @@ export default function App() {
 
           {
             label: user ? "Dashboard" : "Login",
-            path: user ? "/dashboard" : "/login",
+            path: user ? (isManagement ? "/management" : "/dashboard") : "/login",
+            disabled: Boolean(user && managementLoading),
             icon: <PersonRoundedIcon />,
           },
         ].map((item) => (
           <Box
             key={item.label}
-            component={RouterLink}
-            to={item.path}
+            component={item.disabled ? "div" : RouterLink}
+            to={item.disabled ? undefined : item.path}
+            aria-disabled={item.disabled || undefined}
             sx={{
               display: "flex",
               flexDirection: "column",
@@ -278,6 +295,8 @@ export default function App() {
               color: "rgba(255,255,255,0.75)",
 
               transition: "all 0.2s ease",
+              opacity: item.disabled ? 0.45 : 1,
+              pointerEvents: item.disabled ? "none" : "auto",
 
               "&:hover": {
                 color: "#fff",

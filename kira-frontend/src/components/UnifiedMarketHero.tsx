@@ -32,17 +32,31 @@ export default function UnifiedMarketHero({
   query,
   onQueryChange,
   onSearch,
-  imageUrl,
-  imageUrls,
   compact = false,
 }: Props) {
-  const images = [
-    ...new Set(
-      (imageUrls?.length ? imageUrls : [imageUrl]).filter(
-        (url): url is string => Boolean(url)
-      )
-    ),
+  const slides = [
+    {
+      title,
+      subtitle,
+      desktop: "/marketplace/hero/hero-desktop.webp",
+      mobile: "/marketplace/hero/hero-mobile.webp",
+    },
+    {
+      title: "Vehicles & Heavy Equipment",
+      subtitle: "Discover vehicles, machinery and equipment for your next move.",
+      desktop: "/categories/heavy-machines.jpg",
+      mobile: "/categories/vehicles.jpg",
+    },
+    {
+      title: "Property & Lifestyle",
+      subtitle: "Explore beautiful homes, property and everyday essentials.",
+      desktop: "/categories/realestate.jpg",
+      mobile: "/categories/homes.jpg",
+    },
   ];
+
+  const images = slides.map((slide) => slide.desktop);
+  const [touchStart, setTouchStart] = useState<number | null>(null);
 
   const imageKey = images.join("|");
   const [active, setActive] = useState(0);
@@ -154,7 +168,7 @@ export default function UnifiedMarketHero({
         sx={{
           position: "relative",
           display: { xs: "none", md: "flex" },
-          minHeight: compact ? 430 : 550,
+          minHeight: compact ? 350 : 460,
           alignItems: "center",
           bgcolor: "#202020",
           overflow: "hidden",
@@ -167,10 +181,10 @@ export default function UnifiedMarketHero({
             sx={{
               position: "absolute",
               inset: 0,
-              backgroundImage: `url("${image}")`,
+              backgroundImage: `url("${slides[index].desktop}")`,
               backgroundRepeat: "no-repeat",
               backgroundSize: "cover",
-              backgroundPosition: "center center",
+              backgroundPosition: "65% center",
               opacity: index === active ? 1 : 0,
               transition: "opacity 1000ms ease-in-out",
             }}
@@ -216,7 +230,7 @@ export default function UnifiedMarketHero({
                 lineHeight: 1.08,
               }}
             >
-              {title}
+              {slides[active].title}
             </Typography>
 
             <Typography
@@ -227,7 +241,7 @@ export default function UnifiedMarketHero({
                 maxWidth: 470,
               }}
             >
-              {subtitle}
+              {slides[active].subtitle}
             </Typography>
 
             {searchForm}
@@ -303,7 +317,18 @@ export default function UnifiedMarketHero({
       </Box>
 
       {/* MOBILE / TABLET: product image first */}
-      <Box sx={{ display: { xs: "block", md: "none" } }}>
+      <Box
+          sx={{ display: { xs: "block", md: "none" } }}
+          onTouchStart={(event) => setTouchStart(event.touches[0].clientX)}
+          onTouchEnd={(event) => {
+            if (touchStart === null) return;
+            const distance = event.changedTouches[0].clientX - touchStart;
+            if (Math.abs(distance) > 50) {
+              changeSlide(distance < 0 ? 1 : -1);
+            }
+            setTouchStart(null);
+          }}
+        >
         <Box
           sx={{
             position: "relative",
@@ -322,9 +347,9 @@ export default function UnifiedMarketHero({
               sx={{
                 position: "absolute",
                 inset: 0,
-                backgroundImage: `url("${image}")`,
+                backgroundImage: `url("${slides[index].mobile}")`,
                 backgroundRepeat: "no-repeat",
-                backgroundSize: "contain",
+                backgroundSize: "cover",
                 backgroundPosition: "center",
                 opacity: index === active ? 1 : 0,
                 transition: "opacity 850ms ease-in-out",
@@ -390,7 +415,7 @@ export default function UnifiedMarketHero({
                 letterSpacing: "-.035em",
               }}
             >
-              {title}
+              {slides[active].title}
             </Typography>
 
             {!compact && (
@@ -401,7 +426,7 @@ export default function UnifiedMarketHero({
                   lineHeight: 1.6,
                 }}
               >
-                {subtitle}
+                {slides[active].subtitle}
               </Typography>
             )}
 

@@ -7,6 +7,8 @@ import {
   REFRESH_TOKEN_MUTATION,
 } from "../graphql/auth";
 import { getAccess, getRefresh, setTokens, clearTokens } from "../auth/tokens";
+// MAKUTANONI_AUTH_CONTEXT_FRIENDLY_ERRORS_V1
+import { friendlyGraphQLErrorMessage } from "../graphql/friendlyErrors";
 
 type User = { id: string; username: string; email: string; role?: string };
 
@@ -71,7 +73,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   async function login(username: string, password: string) {
     const res = await doLogin({ username, password });
-    if (res.error) throw new Error(res.error.message);
+    if (res.error) {
+      throw new Error(friendlyGraphQLErrorMessage(res.error.message));
+    }
 
     const payload = res.data?.login;
     const u: User | undefined = payload?.user;
@@ -86,7 +90,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   async function register(username: string, email: string, password: string) {
     const res = await doRegister({ username, email, password });
-    if (res.error) throw new Error(res.error.message);
+    if (res.error) {
+      throw new Error(friendlyGraphQLErrorMessage(res.error.message));
+    }
 
     const payload = res.data?.register;
     const u: User | undefined = payload?.user;

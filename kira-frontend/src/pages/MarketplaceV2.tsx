@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { gql, useQuery, useMutation } from "urql";
 
 import {
@@ -14,6 +14,8 @@ import {
 } from "@mui/material";
 
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
+import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import DirectionsCarRoundedIcon from "@mui/icons-material/DirectionsCarRounded";
 import DevicesOtherRoundedIcon from "@mui/icons-material/DevicesOtherRounded";
 import ApartmentRoundedIcon from "@mui/icons-material/ApartmentRounded";
@@ -91,9 +93,6 @@ const money = (n: any, currency = "USD") =>
     currency,
   }).format(Number(n || 0));
 
-const pickImage = (imgs: any[]) =>
-  imgs?.[0]?.thumbnailUrl || imgs?.[0]?.imageUrl || "";
-
 /* =========================
    CATEGORY VISUALS
 ========================= */
@@ -158,16 +157,38 @@ const CATEGORY_VISUALS: any = {
 ========================= */
 
 function ListingCard({ item, onClick, onFav }: any) {
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const touchStartX = useRef<number | null>(null);
+  const suppressClick = useRef(false);
+
+  const photos = (Array.isArray(item.images) ? item.images : [])
+    .map((image: any) => image?.thumbnailUrl || image?.imageUrl || "")
+    .filter(Boolean);
+
+  const total = photos.length;
+  const currentIndex = Math.min(photoIndex, Math.max(0, total - 1));
+
+  const movePhoto = (direction: number) => {
+    if (total <= 1) return;
+    setPhotoIndex((previous) => (previous + direction + total) % total);
+  };
+
   return (
     <Box
-      onClick={onClick}
+      onClick={(event) => {
+        if (suppressClick.current) {
+          suppressClick.current = false;
+          event.stopPropagation();
+          return;
+        }
+        onClick();
+      }}
       sx={{
         cursor: "pointer",
         borderRadius: 3,
         overflow: "hidden",
         border: "1px solid rgba(255,255,255,0.08)",
         transition: ".3s",
-
         "&:hover": {
           transform: "translateY(-6px)",
           boxShadow: "0 20px 40px rgba(0,0,0,0.4)",
@@ -175,36 +196,136 @@ function ListingCard({ item, onClick, onFav }: any) {
       }}
     >
       <Box
-        component="img"
-        src={pickImage(item.images)}
-        sx={{
-          width: "100%",
-          height: 180,
-          objectFit: "cover",
-          transition: ".4s",
-
-          "&:hover": {
-            transform: "scale(1.05)",
-          },
+        sx={{ position: "relative", height: 180, overflow: "hidden" }}
+        onTouchStart={(event) => {
+          touchStartX.current = event.touches[0]?.clientX ?? null;
         }}
-      />
+        onTouchEnd={(event) => {
+          if (touchStartX.current === null || total <= 1) return;
+          const distance = event.changedTouches[0].clientX - touchStartX.current;
+          touchStartX.current = null;
+          if (Math.abs(distance) > 40) {
+            suppressClick.current = true;
+            movePhoto(distance < 0 ? 1 : -1);
+          }
+        }}
+        onTouchCancel={() => {
+          touchStartX.current = null;
+        }}
+      >
+        {total > 0 ? (
+          <Box
+            component="img"
+            src={photos[currentIndex]}
+            alt={`${item.title} - photo ${currentIndex + 1}`}
+            loading="lazy"
+            draggable={false}
+            sx={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              display: "block",
+              userSelect: "none",
+            }}
+          />
+        ) : (
+          <Box
+            sx={{
+              height: "100%",
+              display: "grid",
+              placeItems: "center",
+              bgcolor: "action.hover",
+              color: "text.secondary",
+              fontSize: 13,
+            }}
+          >
+            No photo available
+          </Box>
+        )}
+
+        {total > 1 && (
+          <>
+            <Box
+              component="button"
+              type="button"
+              aria-label="Previous photo"
+              onClick={(event) => {
+                event.stopPropagation();
+                movePhoto(-1);
+              }}
+              sx={{
+                position: "absolute",
+                left: 8,
+                top: "50%",
+                transform: "translateY(-50%)",
+                border: 0,
+                borderRadius: "50%",
+                width: 32,
+                height: 32,
+                display: "grid",
+                placeItems: "center",
+                bgcolor: "rgba(0,0,0,.55)",
+                color: "#fff",
+                cursor: "pointer",
+              }}
+            >
+              <ChevronLeftRoundedIcon fontSize="small" />
+            </Box>
+
+            <Box
+              component="button"
+              type="button"
+              aria-label="Next photo"
+              onClick={(event) => {
+                event.stopPropagation();
+                movePhoto(1);
+              }}
+              sx={{
+                position: "absolute",
+                right: 8,
+                top: "50%",
+                transform: "translateY(-50%)",
+                border: 0,
+                borderRadius: "50%",
+                width: 32,
+                height: 32,
+                display: "grid",
+                placeItems: "center",
+                bgcolor: "rgba(0,0,0,.55)",
+                color: "#fff",
+                cursor: "pointer",
+              }}
+            >
+              <ChevronRightRoundedIcon fontSize="small" />
+            </Box>
+
+            <Box
+              sx={{
+                position: "absolute",
+                bottom: 9,
+                right: 10,
+                bgcolor: "rgba(0,0,0,.65)",
+                color: "#fff",
+                px: 1,
+                py: 0.35,
+                borderRadius: 2,
+                fontSize: 11,
+                fontWeight: 700,
+                pointerEvents: "none",
+              }}
+            >
+              {currentIndex + 1} / {total}
+            </Box>
+          </>
+        )}
+      </Box>
 
       <Box sx={{ p: 1.3 }}>
-        <Typography
-          sx={{
-            fontSize: 13,
-            fontWeight: 700,
-          }}
-        >
+        <Typography sx={{ fontSize: 13, fontWeight: 700 }}>
           {item.title}
         </Typography>
 
-        <Typography
-          sx={{
-            fontSize: 11,
-            opacity: 0.7,
-          }}
-        >
+        <Typography sx={{ fontSize: 11, opacity: 0.7 }}>
           {item.city}
         </Typography>
 
@@ -229,18 +350,15 @@ function ListingCard({ item, onClick, onFav }: any) {
               whiteSpace: "nowrap",
             }}
           >
-            {item.dealer?.dealershipName || "Verified Dealer"}
+            {item.dealer?.dealershipName || "Dealer"}
           </Typography>
 
           <Typography
-            onClick={(e) => {
-              e.stopPropagation();
+            onClick={(event) => {
+              event.stopPropagation();
               onFav();
             }}
-            sx={{
-              fontSize: 10,
-              cursor: "pointer",
-            }}
+            sx={{ fontSize: 10, cursor: "pointer" }}
           >
             {item.isFavorited ? "Saved" : "Save"}
           </Typography>
@@ -408,6 +526,7 @@ const pages = Math.max(1, Math.ceil(total / LIMIT));
             {categories.map((c: any) => {
               const v = CATEGORY_VISUALS[c.slug] || CATEGORY_VISUALS.default;
               const Icon = v.Icon;
+              const categoryImage = c.representativeImageUrl || v.img;
 
               return (
                 <Box
@@ -426,9 +545,9 @@ const pages = Math.max(1, Math.ceil(total / LIMIT));
                       borderRadius: "50%",
                       mx: "auto",
 
-                      backgroundImage: v.img
-                        ? `url(${v.img})`
-                        : "linear-gradient(135deg,#1a1a1a,#303030)",
+                      backgroundImage: categoryImage
+                        ? `linear-gradient(rgba(0,0,0,.18),rgba(0,0,0,.35)), url("${categoryImage}")`
+                        : "linear-gradient(135deg,#344054,#667085)",
 
                       backgroundSize: "cover",
                       backgroundPosition: "center",

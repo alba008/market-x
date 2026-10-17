@@ -2,17 +2,17 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "urql";
 import {
-  Box, Button, Card, CardContent, Chip, CircularProgress, Container,
+  Box, Button, Card, CardContent, CircularProgress, Container,
   Stack, Typography,
 } from "@mui/material";
 import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import StorefrontRoundedIcon from "@mui/icons-material/StorefrontRounded";
-import CategoryRoundedIcon from "@mui/icons-material/CategoryRounded";
-import PlaceRoundedIcon from "@mui/icons-material/PlaceRounded";
 import { CATEGORIES_QUERY } from "../graphql/listing_manage.ts";
 import AdBanner from "../components/AdBanner";
 import UnifiedMarketHero from "../components/UnifiedMarketHero";
 import MarketCategoryTiles from "../components/MarketCategoryTiles";
+import MakutanoniProductCard from "../components/MakutanoniProductCard";
+// MAKUTANONI_UNUSED_CARD_IMPORTS_FIX_V1
 import { getLatestPosts } from "../blog/helpers";
 
 const GOLD = "#171717";
@@ -103,19 +103,25 @@ const sectionHeading = { fontWeight: 850, letterSpacing: "-0.035em", color: INK,
 export default function MarketplaceLanding() {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
+  // MAKUTANONI_HOMEPAGE_CATEGORY_FILTER_V1
+  const [selectedCategory, setSelectedCategory] = useState("");
+  const categoryFilter = selectedCategory
+    ? { categorySlug: selectedCategory }
+    : {};
   const [{ data: categoriesData, fetching: categoriesLoading }] = useQuery({ query: CATEGORIES_QUERY });
-  const [{ data: featuredData }] = useQuery({
+  // MAKUTANONI_FEATURED_DISPLAY_ONLY_V1
+  const [{ data: featuredData, fetching: featuredLoading }] = useQuery({
     query: LANDING_LISTINGS_QUERY,
     variables: { limit: 6, offset: 0, filters: { featuredOnly: true } },
   });
-  const [{ data: recentData, fetching: listingsLoading, error: listingsError }] = useQuery({
+  const [{ data: recentData, error: listingsError }] = useQuery({
     query: LANDING_LISTINGS_QUERY,
-    variables: { limit: 6, offset: 0 },
+    variables: { limit: 6, offset: 0, filters: categoryFilter },
   });
 
   const [{ data: discoverData }] = useQuery({
     query: LANDING_LISTINGS_QUERY,
-    variables: { limit: 20, offset: 0 },
+    variables: { limit: 20, offset: 0, filters: categoryFilter },
   });
 
   const categories: Category[] = categoriesData?.categories ?? [];
@@ -163,7 +169,7 @@ export default function MarketplaceLanding() {
         query={search}
         onQueryChange={setSearch}
         onSearch={submitSearch}
-        imageUrls={listings.map((listing) => listingImage(listing.images)).filter(Boolean)}
+        imageUrls={["/marketplace/hero/hero-desktop.webp"]}
       />
 
       <Container maxWidth="lg" sx={{ pt: { xs: 3, md: 4 } }}>
@@ -172,7 +178,12 @@ export default function MarketplaceLanding() {
           <Button endIcon={<ArrowForwardRoundedIcon />} onClick={() => navigate("/listings")} sx={{ alignSelf: "flex-start", color: GOLD, fontWeight: 800 }}>View all listings</Button>
         </Stack>
         {categoriesLoading && !categories.length ? <CircularProgress size={26} /> : categories.length ? (
-          <MarketCategoryTiles categories={categories} categoryImages={categoryImages} />
+          <MarketCategoryTiles
+              categories={categories}
+              categoryImages={categoryImages}
+              selectedCategory={selectedCategory}
+              onSelectCategory={setSelectedCategory}
+            />
         ) : <Typography sx={{ color: MUTED }}>Categories will appear here when available.</Typography>}
       </Container>
 
@@ -181,24 +192,21 @@ export default function MarketplaceLanding() {
           <Box><Typography sx={sectionHeading}>Featured Listings</Typography></Box>
           <Button endIcon={<ArrowForwardRoundedIcon />} onClick={() => navigate("/listings")} sx={{ alignSelf: "flex-start", color: GOLD, fontWeight: 800 }}>Browse marketplace</Button>
         </Stack>
-        {listingsLoading && !listings.length ? <CircularProgress size={26} /> : listings.length ? (
+        {featuredLoading && !featured.length ? <CircularProgress size={26} /> : featured.length ? (
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", md: "repeat(4,minmax(0,1fr))" }, gap: 1.6 }}>
-            {listings.map((listing) => {
-              const image = listingImage(listing.images);
-              return (
-                <Card key={listing.id} component="button" onClick={() => navigate(`/listing/${listing.id}`)} sx={{ width: "100%", p: 0, border: `1px solid ${BORDER}`, borderRadius: 1.5, textAlign: "left", font: "inherit", bgcolor: "white", cursor: "pointer", overflow: "hidden", transition: "transform .2s, box-shadow .2s", "&:hover": { transform: "translateY(-4px)", boxShadow: "0 15px 35px rgba(22,34,50,.12)" } }}>
-                  <Box sx={{ position: "relative", height: { xs: 112, sm: 145 }, bgcolor: "#E9EDF1", display: "grid", placeItems: "center" }}>
-                    {image ? <Box component="img" src={image} alt={listing.title} loading="lazy" sx={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <CategoryRoundedIcon sx={{ color: "#AEB6C1", fontSize: 58 }} />}
-                    {listing.isFeatured && <Chip size="small" label="Featured" sx={{ position: "absolute", top: 12, left: 12, bgcolor: GOLD, color: "white", fontWeight: 800 }} />}
-                  </Box>
-                  <CardContent sx={{ p: 1.3 }}>
-                    <Typography sx={{ fontWeight: 800, color: INK, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{listing.title}</Typography>
-                    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.7, color: MUTED }}><PlaceRoundedIcon sx={{ fontSize: 16 }} /><Typography sx={{ fontSize: 11 }}>{[listing.city, listing.region].filter(Boolean).join(", ") || "Location not specified"}</Typography></Stack>
-                    <Typography sx={{ fontSize: { xs: 14, sm: 17 }, fontWeight: 900, color: GOLD, mt: 0.7 }}>{priceLabel(listing.price, listing.currency || "USD")}</Typography>
-                  </CardContent>
-                </Card>
-              );
-            })}
+            {/* MAKUTANONI_PREMIUM_CARDS_CONNECTED_V1 */}
+            {featured.map((listing) => (
+              <MakutanoniProductCard
+                key={listing.id}
+                title={listing.title}
+                price={priceLabel(listing.price, listing.currency || "USD")}
+                location={[listing.city, listing.region].filter(Boolean).join(", ")}
+                category={listing.category?.name}
+                image={listingImage(listing.images)}
+                featured
+                onClick={() => navigate(`/listing/${listing.id}`)}
+              />
+            ))}
           </Box>
         ) : <Box sx={{ bgcolor: "white", border: `1px solid ${BORDER}`, borderRadius: 3, p: 4 }}><Typography sx={{ color: MUTED }}>{listingsError ? "Listings are temporarily unavailable. Please try again shortly." : "No listings are available yet. Explore the marketplace or check back soon."}</Typography><Button sx={{ mt: 2 }} onClick={() => navigate("/listings")}>Explore marketplace</Button></Box>}
       </Container>
@@ -212,6 +220,69 @@ export default function MarketplaceLanding() {
             <Button variant="contained" endIcon={<ArrowForwardRoundedIcon />} onClick={() => navigate("/register")} sx={{ bgcolor: GOLD, color: "white", px: 3, py: 1.5, whiteSpace: "nowrap", fontWeight: 800, "&:hover": { bgcolor: "#404040" } }}>Start selling today</Button>
           </Stack>
         </Box>
+      </Container>
+
+
+      {/* MAKUTANONI_RECENT_BELOW_DEALER_V1 */}
+      <Container maxWidth="lg" sx={{ pt: { xs: 4, md: 5 } }}>
+        <Stack
+          direction={{ xs: "column", sm: "row" }}
+          justifyContent="space-between"
+          alignItems={{ sm: "center" }}
+          spacing={1}
+          sx={{ mb: 3 }}
+        >
+          <Box>
+            <Typography sx={sectionHeading}>
+              {selectedCategory
+                ? `${categories.find((c) => c.slug === selectedCategory)?.name || "Category"} Listings`
+                : "Recently Posted"}
+            </Typography>
+            <Typography sx={{ color: MUTED, fontSize: 13, mt: 0.5 }}>
+              Explore the latest marketplace listings
+            </Typography>
+          </Box>
+          <Button
+            endIcon={<ArrowForwardRoundedIcon />}
+            onClick={() => navigate("/marketplace")}
+            sx={{ color: GOLD, fontWeight: 800 }}
+          >
+            View all
+          </Button>
+        </Stack>
+
+        {recent.length ? (
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: {
+                xs: "repeat(2, minmax(0, 1fr))",
+                md: "repeat(4, minmax(0, 1fr))",
+              },
+              gap: 1.6,
+            }}
+          >
+            {recent.slice(0, 4).map((listing) => (
+              <MakutanoniProductCard
+                key={listing.id}
+                title={listing.title}
+                price={priceLabel(listing.price, listing.currency || "USD")}
+                location={[listing.city, listing.region].filter(Boolean).join(", ")}
+                category={listing.category?.name}
+                image={listingImage(listing.images)}
+                onClick={() => navigate(`/listing/${listing.id}`)}
+              />
+            ))}
+          </Box>
+        ) : (
+          <Box sx={{ p: 3, bgcolor: "white", borderRadius: 2 }}>
+            <Typography sx={{ color: MUTED }}>
+              {listingsError
+                ? "Listings are temporarily unavailable."
+                : "No listings available in this category yet."}
+            </Typography>
+          </Box>
+        )}
       </Container>
 
       {discoverListings.length > 0 && (

@@ -216,6 +216,13 @@ class Listing(PublishRulesMixin, models.Model):
     )
 
     status = models.CharField(max_length=16, choices=ListingStatus.choices, default=ListingStatus.DRAFT)
+
+    # MAKUTANONI_SUBMISSION_TIMESTAMP_V1
+    submitted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+    )
     is_featured = models.BooleanField(default=False)
 
     # ✅ Required: migration 0005 added these and code references them
@@ -361,6 +368,15 @@ class ListingAttributeValue(models.Model):
 # -------------------------
 class ListingImage(models.Model):
     listing = models.ForeignKey(Listing, related_name="images", on_delete=models.CASCADE)
+
+    # MAKUTANONI_IMAGE_UPLOAD_ID_V1
+    # Nullable for existing photos; unique for retry-safe uploads.
+    upload_id = models.UUIDField(
+        null=True,
+        blank=True,
+        unique=True,
+        editable=False,
+    )
 
     # Keep these paths stable for new code; old migrations still reference listing_v2_image_path via Migration file
     image = models.ImageField(upload_to="listings/v2/images/")

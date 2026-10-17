@@ -10,6 +10,7 @@ import UnifiedMarketHero from "../components/UnifiedMarketHero";
 import AdBanner from "../components/AdBanner";
 import { listingSpecs, postedAgo, type ListingAttribute } from "../utils/listingDisplay";
 import MarketCategoryTiles from "../components/MarketCategoryTiles";
+import ListingImageCarousel from "../components/ListingImageCarousel";
 import { CATEGORIES_QUERY } from "../graphql/listing_manage.ts";
 
 const GOLD = "#171717", INK = "#171717", MUTED = "#666666", BORDER = "#E4E4E4";
@@ -33,11 +34,6 @@ function mediaUrl(raw?:string) {
   let path = raw.startsWith("/") ? raw : `/${raw}`;
   if (!/^\/(media|uploads|static)\//.test(path)) path = `/media${path}`;
   return base && /^https?:\/\//i.test(base) ? `${base.replace(/\/+$/, "")}${path}` : path;
-}
-function cover(images?:Image[]) {
-  const sorted = [...(images || [])].sort((a,b)=>(a.sortOrder ?? 0)-(b.sortOrder ?? 0));
-  const img = sorted.find(x=>x.isCover && (x.imageUrl || x.thumbnailUrl)) || sorted.find(x=>x.imageUrl || x.thumbnailUrl);
-  return mediaUrl(img?.imageUrl || img?.thumbnailUrl);
 }
 function money(value?:number|string,currency="USD") {
   if (value == null) return "Price on request";
@@ -102,13 +98,15 @@ export default function ListingsPage() {
     </Stack>
   );
   return <Box sx={{bgcolor:"#F8F9FB",minHeight:"100vh",pb:6}}>
-    <UnifiedMarketHero compact title="Explore the Marketplace" subtitle="Discover real listings, compare opportunities and connect directly with sellers." query={searchInput} onQueryChange={setSearchInput} onSearch={search} imageUrls={items.map((item) => cover(item.images)).filter(Boolean)}/>
+    <UnifiedMarketHero compact title="Explore the Marketplace" subtitle="Discover real listings, compare opportunities and connect directly with sellers." query={searchInput} onQueryChange={setSearchInput} onSearch={search} imageUrls={["/marketplace/hero/hero-desktop.webp"]}/>
     <Container maxWidth="lg" sx={{pt:3}}>
-      <Box sx={{ mb: 3 }}><Typography sx={{ fontWeight: 900, fontSize: { xs: 19, md: 24 }, mb: 1.5, color: INK }}>Explore categories</Typography><MarketCategoryTiles categories={categories} /></Box>
+      <Box sx={{ mb: 3 }}><Typography sx={{ fontWeight: 900, fontSize: { xs: 19, md: 24 }, mb: 1.5, color: INK }}>Explore categories</Typography><MarketCategoryTiles
+  categories={categories}
+  selectedCategory={category}
+  onSelectCategory={(slug) => update({ category: slug, page: 1 })}
+/></Box>
       <Box sx={{bgcolor:"white",border:`1px solid ${BORDER}`,borderRadius:2,p:2,mb:3,display:"flex",flexWrap:"wrap",gap:1.5,alignItems:"center"}}>
         <TextField select size="small" label="Category" value={category} onChange={e=>update({category:e.target.value,page:1})} sx={{minWidth:155}}><MenuItem value="">All categories</MenuItem>{categories.map(c=><MenuItem key={c.id} value={c.slug}>{c.name}</MenuItem>)}</TextField>
-        <TextField size="small" label="Min price" type="number" value={priceMin} onChange={e=>update({priceMin:e.target.value,page:1})} sx={{width:125}}/>
-        <TextField size="small" label="Max price" type="number" value={priceMax} onChange={e=>update({priceMax:e.target.value,page:1})} sx={{width:125}}/>
         <Button variant="outlined" startIcon={<TuneRoundedIcon/>} onClick={()=>setDrawerOpen(true)} sx={{display:{xs:"inline-flex",md:"none"},borderColor:GOLD,color:GOLD}}>All filters</Button>
         <Button size="small" onClick={()=>{setSp(new URLSearchParams(),{replace:true});setSearchInput("");}} sx={{ml:{md:"auto"},color:MUTED}}>Reset filters</Button>
       </Box>
@@ -122,10 +120,18 @@ export default function ListingsPage() {
           {error&&<Alert severity="error" sx={{mb:2}}>{error.message}</Alert>}
           {fetching&&!data&&<Stack alignItems="center" sx={{py:7}}><CircularProgress/></Stack>}
           {!fetching&&items.length===0&&<Box sx={{bgcolor:"white",border:`1px solid ${BORDER}`,borderRadius:2,p:5,textAlign:"center"}}><Typography sx={{fontWeight:800,color:INK}}>No listings match your search.</Typography><Button onClick={()=>setSp(new URLSearchParams())}>Clear filters</Button></Box>}
-          <Box sx={{display:"grid",gridTemplateColumns:layout==="list"?"1fr":{xs:"repeat(2,minmax(0,1fr))",sm:"repeat(2,minmax(0,1fr))",lg:"repeat(3,minmax(0,1fr))"},gap:2}}>
-            {items.map(it=>{const img=cover(it.images);return <Card key={it.id} onClick={()=>openListing(String(it.id))} sx={{cursor:"pointer",border:`1px solid ${BORDER}`,boxShadow:"0 3px 12px rgba(18,30,45,.04)",borderRadius:2,overflow:"hidden",display:layout==="list"?"flex":"block",transition:"transform .2s,box-shadow .2s","&:hover":{transform:"translateY(-3px)",boxShadow:"0 12px 30px rgba(18,30,45,.12)"}}}>
-              <Box sx={{height:layout==="list"?150:{xs:120,sm:175},width:layout==="list"?"38%":"100%",flexShrink:0,position:"relative",bgcolor:"#E8ECF0",backgroundImage:img?`url("${img}")`:"none",backgroundSize:"cover",backgroundPosition:"center"}}>{it.isFeatured&&<Chip size="small" label="Featured" sx={{position:"absolute",top:10,left:10,bgcolor:GOLD,color:"white",fontWeight:800}}/>}</Box>
-              <CardContent sx={{p:2,flex:1,"&:last-child":{pb:2}}}><Typography sx={{fontSize:18,color:GOLD,fontWeight:900}}>{money(it.price,it.currency||"USD")}</Typography><Typography sx={{fontWeight:800,color:INK,fontSize:14,mt:.5,overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{it.title}</Typography><Box sx={{ display: "flex", flexWrap: "wrap", gap: .6, mt: 1.2 }}>
+          <Box sx={{display:"grid",gridTemplateColumns:layout==="list"?"1fr":{xs:"repeat(2,minmax(0,1fr))",lg:"repeat(3,minmax(0,1fr))"},gap:{xs:1.3,sm:2}}}>
+            {items.map(it=>{return <Card key={it.id} onClick={()=>openListing(String(it.id))} sx={{cursor:"pointer",border:`1px solid ${BORDER}`,boxShadow:"0 3px 12px rgba(18,30,45,.04)",borderRadius:2.5,overflow:"hidden",display:layout==="list"?"flex":"block",transition:"transform .2s,box-shadow .2s","&:hover":{transform:"translateY(-3px)",boxShadow:"0 12px 30px rgba(18,30,45,.12)"}}}>
+              <ListingImageCarousel
+                images={it.images}
+                title={it.title}
+                featured={Boolean(it.isFeatured)}
+                height={layout === "list" ? 150 : { xs: 165, sm: 190, md: 205 }}
+                width={layout === "list" ? "38%" : "100%"}
+                mediaUrl={mediaUrl}
+                onOpen={() => openListing(String(it.id))}
+              />
+              <CardContent sx={{p:{xs:1.1,sm:2},flex:1,"&:last-child":{pb:{xs:1.2,sm:2}}}}><Typography sx={{fontSize:{xs:14,sm:18},color:GOLD,fontWeight:900}}>{money(it.price,it.currency||"USD")}</Typography><Typography sx={{fontWeight:800,color:INK,fontSize:{xs:12,sm:14},mt:.5,overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{it.title}</Typography><Box sx={{ display: {xs:"none",sm:"flex"}, flexWrap: "wrap", gap: .6, mt: 1.2 }}>
                   {listingSpecs(it.attributeValues).map((spec) => (
                     <Chip
                       key={spec}
@@ -141,14 +147,14 @@ export default function ListingsPage() {
                     />
                   ))}
                 </Box>
-                <Stack direction="row" alignItems="center" spacing={.5} sx={{mt:1.5}}>
-                  <PlaceRoundedIcon sx={{fontSize:15,color:MUTED}}/>
-                  <Typography sx={{fontSize:12,color:MUTED}}>
+                <Stack direction="row" alignItems="center" spacing={.5} sx={{mt:{xs:.6,sm:1.5}}}>
+                  <PlaceRoundedIcon sx={{fontSize:{xs:12,sm:15},color:MUTED}}/>
+                  <Typography sx={{fontSize:{xs:10,sm:12},color:MUTED,overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>
                     {[it.city,it.region,it.country].filter(Boolean).join(", ")||"Location not specified"}
                   </Typography>
                 </Stack>
                 {postedAgo(it.createdAt) && (
-                  <Typography sx={{fontSize:11,color:MUTED,mt:.7}}>
+                  <Typography sx={{display:{xs:"none",sm:"block"},fontSize:11,color:MUTED,mt:.7}}>
                     {postedAgo(it.createdAt)}
                   </Typography>
                 )}</CardContent>

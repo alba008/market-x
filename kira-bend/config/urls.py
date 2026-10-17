@@ -18,6 +18,7 @@ graphql_view = csrf_exempt(GraphQLView.as_view(schema=schema))
 
 
 urlpatterns = [
+    path("api/opportunities/", include("opportunities.urls")),
     path("admin/", admin.site.urls),
     path("health/", health),
 

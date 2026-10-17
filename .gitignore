@@ -32,3 +32,5 @@ pnpm-debug.log*
 kira-frontend/dist/
 kira-frontend/.vite/
 .DS_Store
+.vercel
+.env*.local

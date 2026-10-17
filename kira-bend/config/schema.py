@@ -1,3 +1,4 @@
+# MAKUTANONI_PUBLIC_VISIBILITY_V1
 import datetime
 import hashlib
 from typing import Optional, List
@@ -236,9 +237,16 @@ class CategoryType:
             .filter(
                 listing__category_id=self.id,
                 listing__status=ListingStatus.PUBLISHED,
+                listing__moderation_status=ModerationStatus.APPROVED,
             )
             .exclude(image="")
-            .order_by("-is_cover", "sort_order", "-listing__created_at", "id")
+            .order_by(
+                "-listing__is_featured",
+                "-is_cover",
+                "sort_order",
+                "-listing__created_at",
+                "id",
+            )
             .first()
         )
 
@@ -403,7 +411,7 @@ def _public_listings_qs(filters: ListingsFilterInput):
     qs = (
         Listing.objects.select_related("dealer", "category")
         .prefetch_related("images", "attribute_values__attribute")
-        .filter(status=ListingStatus.PUBLISHED)
+        .filter(status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
     )
 
     if filters.featured_only is True:
@@ -463,6 +471,17 @@ def _upsert_listing_attributes(listing: Listing, attrs: list[AttributeKVInput]):
             attribute=allowed[key],
             defaults={"value": kv.value},
         )
+
+
+# MAKUTANONI_GRAPHQL_IMAGE_EDIT_GUARD_V1
+def require_editable_listing_images(listing: Listing) -> None:
+    """Reject seller image changes after submission or moderation."""
+    if (
+        listing.status != ListingStatus.DRAFT
+        or listing.moderation_status != ModerationStatus.PENDING
+        or listing.submitted_at is not None
+    ):
+        raise Exception("listing is locked for editing")
 
 
 # =====================================================
@@ -610,7 +629,7 @@ class Query:
         return (
             Listing.objects.select_related("dealer", "category")
             .prefetch_related("images", "attribute_values__attribute")
-            .filter(id=listing_id, status=ListingStatus.PUBLISHED)
+            .filter(id=listing_id, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .first()
         )
 
@@ -619,7 +638,7 @@ class Query:
         return (
             Listing.objects.select_related("dealer", "category")
             .prefetch_related("images", "attribute_values__attribute")
-            .filter(slug=slug, status=ListingStatus.PUBLISHED)
+            .filter(slug=slug, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .first()
         )
 
@@ -627,7 +646,7 @@ class Query:
     @strawberry.field
     def category_views_totals(self, info: Info, limit: int = 20) -> list[CategoryViewsTotal]:
         rows = (
-            Listing.objects.filter(status=ListingStatus.PUBLISHED)
+            Listing.objects.filter(status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .values("category_id", "category__name", "category__slug")
             .annotate(
                 listings_count=Count("id"),
@@ -655,7 +674,7 @@ class Query:
         return list(
             Listing.objects.select_related("dealer", "category")
             .prefetch_related("images", "attribute_values__attribute")
-            .filter(status=ListingStatus.PUBLISHED)
+            .filter(status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .order_by("-views_count", "-created_at")[:limit]
         )
 
@@ -667,7 +686,7 @@ class Query:
         base_qs = (
             Listing.objects.select_related("dealer", "category")
             .prefetch_related("images", "attribute_values__attribute")
-            .filter(status=ListingStatus.PUBLISHED, is_featured=True)
+            .filter(status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED, is_featured=True)
         )
 
         forced = base_qs.filter(spotlight_date=today).order_by("-updated_at", "-created_at").first()
@@ -727,8 +746,25 @@ class Query:
 
     @strawberry.field
     def unread_leads_count(self, info: Info) -> int:
-        dealer = require_dealer(info)
-        return InquiryLead.objects.filter(dealer=dealer, is_read=False).count()
+        user = require_user(info)
+        prof = require_profile(user)
+
+        is_allowed = (
+            prof.role in (UserProfile.Roles.DEALER, UserProfile.Roles.STAFF)
+            or user.is_staff
+            or user.is_superuser
+        )
+        if not is_allowed:
+            raise Exception("Dealer access required.")
+
+        dealer = get_dealer_profile_or_none(user)
+        if dealer is None:
+            return 0
+
+        return InquiryLead.objects.filter(
+            dealer=dealer,
+            is_read=False,
+        ).count()
 
     @strawberry.field
     def my_favorites(self, info: Info, pagination: Optional[PaginationInput] = None) -> list[ListingType]:
@@ -875,20 +911,117 @@ class Mutation:
     @strawberry.mutation
     def update_listing(self, info: Info, listing_id: strawberry.ID, input: UpdateListingInput) -> ListingType:
         dealer = require_dealer(info)
-        listing = Listing.objects.filter(id=listing_id, dealer=dealer).first()
-        if not listing:
-            raise Exception("Listing not found.")
 
-        for field, value in input.__dict__.items():
-            if field == "attributes":
-                continue
-            if value is not None:
-                setattr(listing, field, value)
+        # MAKUTANONI_SELLER_EDIT_LOCK_V1
+        with transaction.atomic():
+            listing = (
+                Listing.objects.select_for_update()
+                .filter(id=listing_id, dealer=dealer)
+                .first()
+            )
 
-        listing.save()
+            if not listing:
+                raise Exception("Listing not found.")
 
-        if input.attributes:
-            _upsert_listing_attributes(listing, input.attributes)
+            if (
+                listing.status != ListingStatus.DRAFT
+                or listing.moderation_status != ModerationStatus.PENDING
+                or listing.submitted_at is not None
+            ):
+                raise Exception("listing is locked for editing")
+
+            # MAKUTANONI_PROMOTION_PRIVILEGE_GUARD_V1
+            management_only_fields = (
+                "is_featured",
+                "spotlight_date",
+                "spotlight_pinned",
+            )
+
+            if any(
+                getattr(input, field, None) is not None
+                for field in management_only_fields
+            ):
+                raise Exception(
+                    "promotional fields require management privileges"
+                )
+
+            for field, value in input.__dict__.items():
+                if field == "attributes":
+                    continue
+                if value is not None:
+                    setattr(listing, field, value)
+
+            listing.save()
+
+            if input.attributes:
+                _upsert_listing_attributes(listing, input.attributes)
+
+        return listing
+
+    # MAKUTANONI_SELLER_SUBMISSION_MUTATION_V1
+    @strawberry.mutation
+    def submit_listing(
+        self,
+        info: Info,
+        listing_id: strawberry.ID,
+    ) -> ListingType:
+        dealer = require_dealer(info)
+
+        with transaction.atomic():
+            listing = (
+                Listing.objects.select_for_update()
+                .filter(id=listing_id, dealer=dealer)
+                .first()
+            )
+
+            if not listing:
+                raise Exception("Listing not found.")
+
+            if (
+                listing.status != ListingStatus.DRAFT
+                or listing.moderation_status != ModerationStatus.PENDING
+            ):
+                raise Exception("Listing is not eligible for submission.")
+
+            # MAKUTANONI_DESCRIPTION_READINESS_GUARD_V1
+            # Existing submissions remain idempotent.
+            if listing.submitted_at is None:
+                if not (listing.description or "").strip():
+                    raise Exception(
+                        "Listing description is required before submission."
+                    )
+
+                # MAKUTANONI_IMAGE_READINESS_GUARD_V1
+                if not listing.images.exists():
+                    raise Exception(
+                        "At least one listing image is required before submission."
+                    )
+
+                # MAKUTANONI_REQUIRED_ATTRIBUTE_SUBMISSION_GUARD_V1
+                required_attributes = CategoryAttribute.objects.filter(
+                    category=listing.category,
+                    is_required=True,
+                )
+
+                for attribute in required_attributes:
+                    stored = ListingAttributeValue.objects.filter(
+                        listing=listing,
+                        attribute=attribute,
+                    ).first()
+
+                    value = stored.value if stored is not None else None
+
+                    if (
+                        value is None
+                        or isinstance(value, str) and not value.strip()
+                        or isinstance(value, (list, dict)) and not value
+                    ):
+                        raise Exception(
+                            f"Missing required category attribute: {attribute.key}"
+                        )
+
+                listing.submitted_at = timezone.now()
+                listing.save(update_fields=["submitted_at"])
 
         return listing
 
@@ -898,6 +1031,14 @@ class Mutation:
         listing = Listing.objects.filter(id=listing_id, dealer=dealer).first()
         if not listing:
             raise Exception("Listing not found.")
+
+        # MAKUTANONI_PUBLISH_GUARD_V1
+        if (
+            listing.moderation_status != ModerationStatus.APPROVED
+            or listing.submitted_at is None
+        ):
+            raise Exception("moderation approval required")
+
         listing.status = ListingStatus.PUBLISHED
         listing.save(update_fields=["status"])
         return listing
@@ -941,16 +1082,54 @@ class Mutation:
             raise Exception("Image not found.")
 
         with transaction.atomic():
-            ListingImage.objects.filter(listing=image.listing, is_cover=True).update(is_cover=False)
+            # MAKUTANONI_GRAPHQL_COVER_EDIT_LOCK_V1
+            locked_listing = (
+                Listing.objects.select_for_update()
+                .get(pk=image.listing_id, dealer=dealer)
+            )
+
+            require_editable_listing_images(locked_listing)
+
+            ListingImage.objects.filter(
+                listing=locked_listing,
+                is_cover=True,
+            ).update(is_cover=False)
+
             image.is_cover = True
             image.save(update_fields=["is_cover"])
+
         return True
 
     @strawberry.mutation
     def delete_listing_image(self, info: Info, image_id: strawberry.ID) -> bool:
         dealer = require_dealer(info)
-        deleted, _ = ListingImage.objects.filter(id=image_id, listing__dealer=dealer).delete()
-        return deleted > 0
+
+        # MAKUTANONI_GRAPHQL_DELETE_EDIT_LOCK_V1
+        with transaction.atomic():
+            image = (
+                ListingImage.objects.filter(
+                    id=image_id,
+                    listing__dealer=dealer,
+                )
+                .first()
+            )
+
+            if not image:
+                return False
+
+            locked_listing = (
+                Listing.objects.select_for_update()
+                .get(pk=image.listing_id, dealer=dealer)
+            )
+
+            require_editable_listing_images(locked_listing)
+
+            deleted, _ = ListingImage.objects.filter(
+                pk=image.pk,
+                listing=locked_listing,
+            ).delete()
+
+            return deleted > 0
 
     @strawberry.mutation
     def reorder_listing_images(self, info: Info, listing_id: strawberry.ID, image_ids: list[strawberry.ID]) -> bool:
@@ -960,44 +1139,109 @@ class Mutation:
         if not listing:
             raise Exception("Listing not found.")
 
-        images = {str(img.id): img for img in ListingImage.objects.filter(listing=listing)}
-
+        # MAKUTANONI_GRAPHQL_REORDER_EDIT_LOCK_V1
         with transaction.atomic():
+            locked_listing = (
+                Listing.objects.select_for_update()
+                .get(pk=listing.pk, dealer=dealer)
+            )
+
+            require_editable_listing_images(locked_listing)
+
+            images = {
+                str(img.id): img
+                for img in ListingImage.objects.filter(
+                    listing=locked_listing
+                )
+            }
+
             for index, img_id in enumerate(image_ids):
                 img = images.get(str(img_id))
                 if img:
                     img.sort_order = index
                     img.save(update_fields=["sort_order"])
+
         return True
 
     @strawberry.mutation
-    def upload_listing_images(self, info: Info, listing_id: strawberry.ID, files: List[Upload]) -> List[ListingImageType]:
+    def upload_listing_images(
+        self, info: Info, listing_id: strawberry.ID,
+        files: List[Upload]
+    ) -> List[ListingImageType]:
+        # MAKUTANONI_GRAPHQL_LIMIT_V2
+        from django.core.exceptions import ValidationError
+        from market.utils.image_sanitizer import sanitize_listing_image
+
         dealer = require_dealer(info)
-        listing = Listing.objects.filter(id=listing_id, dealer=dealer).first()
+
+        listing = Listing.objects.filter(
+            id=listing_id, dealer=dealer
+        ).first()
+
         if not listing:
             raise Exception("Listing not found.")
 
-        max_sort = (
-            ListingImage.objects.filter(listing=listing)
-            .order_by("-sort_order")
-            .values_list("sort_order", flat=True)
-            .first()
-        )
-        next_sort = int(max_sort or 0)
+        if not files:
+            raise ValidationError("Please select at least one image.")
 
-        created = []
+        if len(files) > 5:
+            raise ValidationError(
+                "Maximum 5 images allowed per listing."
+            )
+
+        # Validate the complete batch before writing any files.
+        safe_files = [
+            sanitize_listing_image(f)
+            for f in files
+        ]
+
         with transaction.atomic():
-            has_cover = ListingImage.objects.filter(listing=listing, is_cover=True).exists()
+            # Lock the parent listing to serialize concurrent uploads.
+            # MAKUTANONI_GRAPHQL_UPLOAD_EDIT_LOCK_V1
+            locked_listing = (
+                Listing.objects.select_for_update()
+                .get(pk=listing.pk, dealer=dealer)
+            )
 
-            for f in files:
+            require_editable_listing_images(locked_listing)
+
+            existing_count = ListingImage.objects.filter(
+                listing=listing
+            ).count()
+
+            if existing_count + len(safe_files) > 5:
+                raise ValidationError(
+                    f"Maximum 5 images per listing. "
+                    f"This listing already has {existing_count}."
+                )
+
+            max_sort = (
+                ListingImage.objects.filter(listing=listing)
+                .order_by("-sort_order")
+                .values_list("sort_order", flat=True)
+                .first()
+            )
+
+            next_sort = int(max_sort or 0)
+
+            has_cover = ListingImage.objects.filter(
+                listing=listing,
+                is_cover=True,
+            ).exists()
+
+            created = []
+
+            for safe_file in safe_files:
                 next_sort += 1
-                img = ListingImage.objects.create(
+
+                image = ListingImage.objects.create(
                     listing=listing,
-                    image=f,
+                    image=safe_file,
                     sort_order=next_sort,
                     is_cover=False,
                 )
-                created.append(img)
+
+                created.append(image)
 
             if not has_cover and created:
                 created[0].is_cover = True
@@ -1020,7 +1264,7 @@ class Mutation:
     def create_inquiry(self, listing_id: strawberry.ID, input: CreateInquiryInput) -> InquiryLeadType:
         listing = (
             Listing.objects.select_related("dealer", "category")
-            .filter(id=listing_id, status=ListingStatus.PUBLISHED)
+            .filter(id=listing_id, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .first()
         )
         if not listing:
@@ -1040,7 +1284,7 @@ class Mutation:
     @strawberry.mutation
     def toggle_favorite(self, info: Info, listing_id: strawberry.ID) -> bool:
         user = require_user(info)
-        listing = Listing.objects.filter(id=listing_id, status=ListingStatus.PUBLISHED).first()
+        listing = Listing.objects.filter(id=listing_id, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED).first()
         if not listing:
             raise Exception("Listing not found.")
 
@@ -1054,7 +1298,7 @@ class Mutation:
 
     @strawberry.mutation
     def increment_listing_view(self, listing_id: strawberry.ID) -> int:
-        listing = Listing.objects.filter(id=listing_id, status=ListingStatus.PUBLISHED).first()
+        listing = Listing.objects.filter(id=listing_id, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED).first()
         if not listing:
             raise Exception("Listing not found.")
         Listing.objects.filter(pk=listing.pk).update(views_count=F("views_count") + 1)

@@ -33,6 +33,7 @@ import MailRoundedIcon from "@mui/icons-material/MailRounded";
 import { useQuery } from "urql";
 import { UNREAD_LEADS_COUNT_QUERY } from "../graphql/leads";
 import { useAuth } from "../contexts/AuthContext";
+import { useManagementAccess } from "../management/useManagementAccess";
 
 const BRAND = "makutanoni";
 const GOLD = "#171717";
@@ -44,6 +45,15 @@ export default function AppHeader() {
   const loc = useLocation();
 
   const { isAuthed, user, logout } = useAuth();
+  const { isManagement, loading: managementLoading } = useManagementAccess();
+  const dashboardPath = isManagement ? "/management" : "/dashboard";
+
+  const goDashboard = () => {
+    if (managementLoading) return;
+    closeMenus();
+    nav(dashboardPath);
+  };
+
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -53,6 +63,7 @@ export default function AppHeader() {
     () => [
       { label: "Home", to: "/" },
       { label: "Marketplace", to: "/marketplace" },
+      { label: "Opportunities", to: "/opportunities" },
       { label: "Blog", to: "/blog" }, // ✅ NEW
       { label: "Contact", to: "/contact" },
     ],
@@ -261,9 +272,9 @@ export default function AppHeader() {
             <Divider sx={{ borderColor: "#E5E7EB" }} />
 
             <MenuItem
+              disabled={managementLoading}
               onClick={() => {
-                setMenuAnchor(null);
-                nav("/dashboard");
+                goDashboard();
               }}
               sx={{ fontWeight: 800 }}
             >
@@ -443,9 +454,9 @@ export default function AppHeader() {
           </Button>
 
           <Button
+            disabled={managementLoading}
             onClick={() => {
-              setDrawerOpen(false);
-              nav("/dashboard");
+              goDashboard();
             }}
             fullWidth
             sx={{

@@ -52,17 +52,7 @@ const CATEGORIES_QUERY = gql`
       id
       name
       slug
-      icon
-      isActive
-      sortOrder
-      subcategories {
-        id
-        name
-        slug
-        icon
-        isActive
-        sortOrder
-      }
+      representativeImageUrl
     }
   }
 `;
@@ -104,11 +94,6 @@ const CREATE_LISTING_MUTATION = gql`
         id
         name
         slug
-        parent {
-          id
-          name
-          slug
-        }
       }
     }
   }
@@ -141,11 +126,6 @@ type Category = {
   id: string;
   name: string;
   slug: string;
-  icon?: string | null;
-  isActive?: boolean;
-  sortOrder?: number;
-  subcategories?: Category[];
-  parent?: Category | null;
 };
 
 type Attribute = {
@@ -286,7 +266,9 @@ export default function DealerPostListingPage() {
 
   const categories: Category[] = useMemo(() => {
     const rows = catData?.categories ?? [];
-    return [...rows].sort((a, b) => (a?.sortOrder ?? 0) - (b?.sortOrder ?? 0) || String(a?.name).localeCompare(String(b?.name)));
+    return [...rows].sort((a, b) =>
+      String(a.name).localeCompare(String(b.name))
+    );
   }, [catData]);
 
   const currencies: Option[] = metaData?.marketMeta?.currencies ?? [
@@ -298,10 +280,14 @@ export default function DealerPostListingPage() {
   const [parentSlug, setParentSlug] = useState("");
   const [categorySlug, setCategorySlug] = useState("");
 
-  const selectedParent = useMemo(() => categories.find((c) => c.slug === parentSlug) || null, [categories, parentSlug]);
-  const subcategories = useMemo(() => selectedParent?.subcategories ?? [], [selectedParent]);
-  const selectedSubcategory = useMemo(() => subcategories.find((c) => c.slug === categorySlug) || null, [subcategories, categorySlug]);
-  const finalCategorySlug = categorySlug || parentSlug;
+  const selectedParent = useMemo(
+    () => categories.find((c) => c.slug === parentSlug) || null,
+    [categories, parentSlug]
+  );
+
+  const subcategories: Category[] = [];
+  const selectedSubcategory: Category | null = null;
+  const finalCategorySlug = parentSlug;
 
   const [{ data: attrData, fetching: attrLoading, error: attrError }] = useQuery({
     query: CATEGORY_ATTRIBUTES_QUERY,
@@ -368,7 +354,7 @@ export default function DealerPostListingPage() {
     return misses;
   }, [finalCategorySlug, title, price, currency, city, region, country, description, requiredAttrKeys, attrValues]);
 
-  const categoryReady = Boolean(parentSlug && (subcategories.length === 0 || categorySlug));
+  const categoryReady = Boolean(parentSlug);
   const basicsReady = safe(title).length >= 3 && Number.isFinite(toNumber(price)) && safe(currency) && safe(city) && safe(region) && safe(country) && safe(description);
   const detailsReady = requiredAttrKeys.every((k) => safe(attrValues[k]));
   const canCreate = categoryReady && basicsReady && detailsReady && !creating && !updating;
@@ -588,7 +574,7 @@ export default function DealerPostListingPage() {
   const busy = creating || updating || publishing || uploading;
 
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "#07080b", color: "#fff", py: { xs: 2, md: 4 } }}>
+    <Box sx={{ minHeight: "100vh", bgcolor: "#faf8f3", color: "#242424", py: { xs: 2, md: 4 } }}>
       <Container maxWidth="lg">
         <Stack spacing={3}>
           <Box
@@ -613,7 +599,7 @@ export default function DealerPostListingPage() {
                   Post a new listing
                 </Typography>
                 <Typography sx={{ mt: 1, maxWidth: 760, color: "rgba(255,255,255,.68)", fontWeight: 650 }}>
-                  Choose the main category, select the exact subcategory, add details, upload photos, then publish. The form only shows the fields needed for that item.
+                  Choose a category, add your listing details and photos, then publish. The form only shows the fields needed for that item.
                 </Typography>
               </Box>
 
@@ -698,7 +684,7 @@ export default function DealerPostListingPage() {
                         <Box>
                           <Typography sx={{ fontSize: 22, fontWeight: 1000 }}>1. Category</Typography>
                           <Typography sx={{ color: "rgba(255,255,255,.58)", fontSize: 13 }}>
-                            Select the main category first, then the exact subcategory.
+                            Choose the category that best describes your listing.
                           </Typography>
                         </Box>
                       </Stack>
@@ -737,7 +723,7 @@ export default function DealerPostListingPage() {
                                 >
                                   <Typography sx={{ fontWeight: 1000 }}>{cat.name}</Typography>
                                   <Typography sx={{ color: "rgba(255,255,255,.55)", fontSize: 12 }}>
-                                    {(cat.subcategories || []).length} subcategories
+                                    Select category
                                   </Typography>
                                 </Box>
                               );

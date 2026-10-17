@@ -154,7 +154,7 @@ export default function DealerListingsPage() {
           size="large"
           startIcon={<AddCircleOutlineRoundedIcon />}
           sx={{ textTransform: "none", fontWeight: 950, borderRadius: 2.5, boxShadow: 0 }}
-          onClick={() => navigate("/dealer/listings/new")}
+          onClick={() => navigate("/dealer/sell-studio")}
         >
           New Listing
         </Button>
@@ -188,7 +188,7 @@ export default function DealerListingsPage() {
                 sx={{ mt: 2, textTransform: "none", fontWeight: 900, borderRadius: 2.5 }}
                 variant="contained"
                 startIcon={<AddCircleOutlineRoundedIcon />}
-                onClick={() => navigate("/dealer/listings/new")}
+                onClick={() => navigate("/dealer/sell-studio")}
               >
                 Create listing
               </Button>

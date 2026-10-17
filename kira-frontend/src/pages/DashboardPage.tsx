@@ -356,7 +356,7 @@ export default function DashboardPage() {
               px: 2,
               boxShadow: 0,
             }}
-            onClick={() => navigate("/dealer/listings/new")}
+            onClick={() => navigate("/dealer/sell-studio")}
           >
             New Listing
           </Button>
