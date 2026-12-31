@@ -1,0 +1,11 @@
+FROM market-x-backend:pre-makutanoni-2be3e51
+
+WORKDIR /app
+
+# Remove old application files while retaining installed Python dependencies.
+RUN find /app -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+# Install the integrated application source.
+COPY . /app
+
+EXPOSE 8000

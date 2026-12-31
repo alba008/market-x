@@ -2,7 +2,7 @@ from django.http import JsonResponse
 
 from rest_framework.decorators import api_view, permission_classes, authentication_classes
 from rest_framework.permissions import IsAuthenticated
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from accounts.authentication import VerifiedJWTAuthentication
 
 from .models import CarListing, CarImage
 
@@ -24,74 +24,123 @@ def _dealer_and_listing_or_json_error(request, listing_id: int):
 
 
 @api_view(["POST"])
-@authentication_classes([JWTAuthentication])
+@authentication_classes([VerifiedJWTAuthentication])
 @permission_classes([IsAuthenticated])
 def upload_listing_images(request, listing_id: int):
-    """
-    Upload one or many images for a listing.
-    JWT required: Authorization: Bearer <access>
-    Form-data field name: images (multiple allowed)
+    # MAKUTANONI_LEGACY_IMAGE_SECURITY_V1
+    from django.core.exceptions import ValidationError
+    from django.db import transaction
+    from market.utils.image_sanitizer import sanitize_listing_image
 
-    Optional:
-      - is_cover: true/false  (if true, first uploaded becomes cover; clears previous cover)
-      - sort_order: int base  (default 0)
-    """
-    _, listing, err = _dealer_and_listing_or_json_error(request, listing_id)
+    _, listing, err = _dealer_and_listing_or_json_error(
+        request, listing_id
+    )
     if err:
         return err
 
     files = request.FILES.getlist("images")
+
     if not files:
         return JsonResponse(
-            {"detail": "No images uploaded. Use form field name 'images'."},
+            {"detail": "No images uploaded."},
             status=400,
         )
 
-    # Parse sort_order safely
+    if len(files) > 5:
+        return JsonResponse(
+            {"detail": "Maximum 5 images allowed per listing."},
+            status=400,
+        )
+
     try:
         sort_base = int(request.data.get("sort_order", 0) or 0)
+        if sort_base < 0:
+            raise ValueError()
     except (TypeError, ValueError):
-        sort_base = 0
-
-    # Parse is_cover safely
-    is_cover_flag = str(request.data.get("is_cover", "")).strip().lower() in ("1", "true", "yes", "y")
-
-    # If caller wants a cover, ensure there is only one cover for this listing
-    if is_cover_flag:
-        CarImage.objects.filter(listing=listing, is_cover=True).update(is_cover=False)
-
-    created = []
-    for i, f in enumerate(files):
-        img = CarImage.objects.create(
-            listing=listing,
-            image=f,
-            is_cover=(is_cover_flag and i == 0),
-            sort_order=sort_base + i,
+        return JsonResponse(
+            {"detail": "Invalid image position."},
+            status=400,
         )
-        created.append(
-            {
+
+    is_cover_flag = str(
+        request.data.get("is_cover", "")
+    ).strip().lower() in ("1", "true", "yes", "y")
+
+    try:
+        safe_files = [
+            sanitize_listing_image(f)
+            for f in files
+        ]
+    except ValidationError as exc:
+        return JsonResponse(
+            {"detail": exc.messages[0]},
+            status=400,
+        )
+
+    with transaction.atomic():
+        CarListing.objects.select_for_update().get(pk=listing.pk)
+
+        existing_count = CarImage.objects.filter(
+            listing=listing
+        ).count()
+
+        if existing_count + len(safe_files) > 5:
+            return JsonResponse(
+                {
+                    "detail": (
+                        f"Maximum 5 images per listing. "
+                        f"This listing already has {existing_count}."
+                    )
+                },
+                status=400,
+            )
+
+        # Clear the existing cover before assigning a new one.
+        if is_cover_flag:
+            CarImage.objects.filter(
+                listing=listing, is_cover=True
+            ).update(is_cover=False)
+
+        created = []
+
+        for i, safe_file in enumerate(safe_files):
+            img = CarImage.objects.create(
+                listing=listing,
+                image=safe_file,
+                is_cover=(is_cover_flag and i == 0),
+                sort_order=sort_base + i,
+            )
+
+            created.append({
                 "id": img.id,
                 "imageUrl": getattr(img.image, "url", None),
                 "isCover": img.is_cover,
                 "sortOrder": img.sort_order,
-            }
-        )
+            })
 
-    # Ensure there is a cover if none exists and images were added
-    if not CarImage.objects.filter(listing=listing, is_cover=True).exists():
-        first = CarImage.objects.filter(listing=listing).order_by("sort_order", "id").first()
-        if first:
-            first.is_cover = True
-            first.save(update_fields=["is_cover"])
+        if not CarImage.objects.filter(
+            listing=listing, is_cover=True
+        ).exists():
+            first = CarImage.objects.filter(
+                listing=listing
+            ).order_by("sort_order", "id").first()
+
+            if first:
+                first.is_cover = True
+                first.save(update_fields=["is_cover"])
 
     return JsonResponse(
-        {"listingId": listing.id, "count": len(created), "images": created},
+        {
+            "listingId": listing.id,
+            "count": len(created),
+            "images": created,
+        },
         status=201,
     )
 
 
 @api_view(["POST"])
-@authentication_classes([JWTAuthentication])
+@authentication_classes([VerifiedJWTAuthentication])
 @permission_classes([IsAuthenticated])
 def set_cover_image(request, listing_id: int, image_id: int):
     """
@@ -120,7 +169,7 @@ def set_cover_image(request, listing_id: int, image_id: int):
 
 
 @api_view(["DELETE"])
-@authentication_classes([JWTAuthentication])
+@authentication_classes([VerifiedJWTAuthentication])
 @permission_classes([IsAuthenticated])
 def delete_listing_image(request, listing_id: int, image_id: int):
     """
@@ -164,7 +213,7 @@ def delete_listing_image(request, listing_id: int, image_id: int):
 
 
 @api_view(["POST"])
-@authentication_classes([JWTAuthentication])
+@authentication_classes([VerifiedJWTAuthentication])
 @permission_classes([IsAuthenticated])
 def reorder_listing_images(request, listing_id: int):
     """
@@ -231,3 +280,5 @@ def reorder_listing_images(request, listing_id: int):
         },
         status=200,
     )
+
+# MAKUTANONI_VERIFIED_AUTH_INTEGRATION_V1

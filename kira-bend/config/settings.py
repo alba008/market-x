@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 
 import dj_database_url
 from datetime import timedelta
@@ -20,10 +21,13 @@ from datetime import timedelta
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+load_dotenv(BASE_DIR / "config" / ".env")
+
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv(
     "DJANGO_SECRET_KEY",
-    "django-insecure-f&^(vt+#(!&ktb1fqje_fz!(3s4lzzjh13an4aw3rlm7x+=xcd",
+    "",
 )
 
 # SECURITY WARNING: don't run with debug turned on in production!
@@ -43,6 +47,9 @@ CORS_ALLOWED_ORIGINS = [
     ).split(",")
     if o.strip()
 ]
+
+
+CORS_ALLOW_CREDENTIALS = DEBUG
 
 
 CSRF_TRUSTED_ORIGINS = [
@@ -71,6 +78,8 @@ INSTALLED_APPS = [
     "accounts.apps.AccountsConfig",
     "market",
     "leads",
+    "opportunities",
+    "rest_framework_simplejwt.token_blacklist",
 ]
 
 MIDDLEWARE = [
@@ -132,15 +141,43 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
+# MAKUTANONI_SECURE_JWT_SETTINGS_V1
+import os as _security_os
+from datetime import timedelta as _security_timedelta
+from django.core.exceptions import ImproperlyConfigured
+
+_makutanoni_jwt_key = _security_os.environ.get(
+    "MAKUTANONI_JWT_SIGNING_KEY", ""
+)
+
+if (
+    len(_makutanoni_jwt_key.encode("utf-8")) < 64
+    or _makutanoni_jwt_key == SECRET_KEY
+):
+    raise ImproperlyConfigured(
+        "A strong independent JWT signing key is required."
+    )
+
+if len(SECRET_KEY.encode("utf-8")) < 64:
+    raise ImproperlyConfigured(
+        "A strong Django secret key is required."
+    )
+
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ALGORITHM": "HS256",
+    "SIGNING_KEY": _makutanoni_jwt_key,
+    "ACCESS_TOKEN_LIFETIME": _security_timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": _security_timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "CHECK_REVOKE_TOKEN": True,
+    "CHECK_USER_IS_ACTIVE": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "accounts.authentication.VerifiedJWTAuthentication",
     ),
 }
 
@@ -235,3 +272,56 @@ LOGGING = {
 }
 
 MARKET_REQUIRE_PLATE_FOR_PUBLISH = False  # ✅ TEMP: disable plate requirement
+
+# MAKUTANONI_VERIFIED_AUTH_INTEGRATION_V1
+
+# MAKUTANONI_SECURE_PASSWORD_RECOVERY_V1
+PASSWORD_RESET_TIMEOUT = 3600
+
+# MAKUTANONI_BUSINESS_NOTIFICATION_SERVICE_V1
+import os as _notification_os
+
+MAKUTANONI_ADMIN_NOTIFICATION_EMAIL = (
+    _notification_os.environ.get(
+        "MAKUTANONI_ADMIN_NOTIFICATION_EMAIL",
+        "",
+    ).strip()
+)
+
+
+# MAKUTANONI_TRUSTED_PROXY_SETTINGS_V1
+import os as _auth_proxy_os
+
+MAKUTANONI_TRUSTED_PROXY_IPS = tuple(
+    value.strip()
+    for value in _auth_proxy_os.environ.get(
+        "MAKUTANONI_TRUSTED_PROXY_IPS",
+        "",
+    ).split(",")
+    if value.strip()
+)
+
+
+# MAKUTANONI_UNIFIED_FRONTEND_SHELL_V1
+MAKUTANONI_FRONTEND_SHELL = (
+    "/run/makutanoni-frontend/index.html"
+)
+
+
+# MAKUTANONI_PRODUCTION_HTTPS_V1
+
+MIDDLEWARE = [
+    "config.proxy_security.TrustedProxyHTTPSMiddleware",
+    *MIDDLEWARE,
+]
+
+SECURE_PROXY_SSL_HEADER = (
+    "HTTP_X_FORWARDED_PROTO",
+    "https",
+)
+
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
+
+# HTTPS redirection remains at Nginx.
+SECURE_SSL_REDIRECT = False

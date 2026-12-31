@@ -1,4 +1,7 @@
 # accounts/models.py
+from datetime import timedelta
+import uuid
+from django.utils import timezone
 from django.conf import settings
 from django.db import models
 
@@ -72,3 +75,182 @@ class DealerProfile(models.Model):
 
     def __str__(self):
         return f"{self.dealership_name} (user_id={self.user_id})"
+
+
+class PasswordResetToken(models.Model):
+    id = models.AutoField(primary_key=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def is_expired(self):
+        return self.created_at < timezone.now() - timedelta(hours=1)
+
+    def __str__(self):
+        return str(self.token)
+
+
+# MAKUTANONI_EMAIL_VERIFICATION_MODEL_V1
+class EmailVerification(models.Model):
+    """
+    Email ownership verification.
+
+    Independent of seller verification and administrative
+    account suspension.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="email_verification",
+    )
+
+    email = models.EmailField(max_length=254)
+
+    token_digest = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        editable=False,
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    verified_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    last_sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    send_count = models.PositiveIntegerField(default=0)
+
+    send_window_started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"EmailVerification(user_id={self.user_id})"
+
+
+# MAKUTANONI_BUSINESS_NOTIFICATION_OUTBOX_V1
+class NotificationEvent(models.Model):
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        PROCESSING = "PROCESSING", "Processing"
+        SENT = "SENT", "Sent"
+        FAILED = "FAILED", "Failed"
+
+    event_key = models.CharField(
+        max_length=255,
+        unique=True,
+    )
+
+    event_type = models.CharField(
+        max_length=80,
+        db_index=True,
+    )
+
+    recipient = models.EmailField(
+        max_length=254,
+    )
+
+    payload = models.JSONField(
+        default=dict,
+        blank=True,
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+
+    attempts = models.PositiveIntegerField(
+        default=0,
+    )
+
+    next_attempt_at = models.DateTimeField(
+        default=timezone.now,
+    )
+
+    locked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    claim_id = models.UUIDField(
+        null=True,
+        blank=True,
+        editable=False,
+    )
+
+    sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    last_error = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+    )
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "next_attempt_at"],
+                name="acct_notif_due_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.event_type}: {self.status}"
+
+
+# MAKUTANONI_AUTH_RATE_LIMIT_MODEL_V1
+class AuthenticationRateLimit(models.Model):
+
+    key = models.CharField(
+        max_length=64,
+        primary_key=True,
+        editable=False,
+    )
+
+    count = models.PositiveIntegerField(
+        default=0,
+    )
+
+    expires_at = models.DateTimeField(
+        db_index=True,
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+    )
+
+    def __str__(self):
+        return "Authentication rate-limit counter"

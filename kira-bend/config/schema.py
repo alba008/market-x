@@ -1,3 +1,4 @@
+# MAKUTANONI_PUBLIC_VISIBILITY_V1
 import datetime
 import hashlib
 from typing import Optional, List
@@ -51,7 +52,8 @@ def require_user(info: Info):
     user = info.context.request.user
     if not user or not user.is_authenticated:
         raise Exception("Authentication required.")
-    return user
+    from accounts.authentication import require_verified_account
+    return require_verified_account(user)
 
 
 def _get_profile(user) -> Optional[UserProfile]:
@@ -168,6 +170,14 @@ class AuthPayload:
     tokens: AuthTokens
 
 
+# MAKUTANONI_VERIFIED_AUTH_API_V1
+@strawberry.type
+class RegistrationPayload:
+    verification_required: bool
+    message: str
+
+
+
 # =====================================================
 # Pagination
 # =====================================================
@@ -228,6 +238,34 @@ class CategoryType:
     name: strawberry.auto
     slug: strawberry.auto
     created_at: strawberry.auto
+
+    @strawberry.field
+    def representative_image_url(self, info: Info) -> Optional[str]:
+        image = (
+            ListingImage.objects
+            .filter(
+                listing__category_id=self.id,
+                listing__status=ListingStatus.PUBLISHED,
+                listing__moderation_status=ModerationStatus.APPROVED,
+            )
+            .exclude(image="")
+            .order_by(
+                "-listing__is_featured",
+                "-is_cover",
+                "sort_order",
+                "-listing__created_at",
+                "id",
+            )
+            .first()
+        )
+
+        if not image:
+            return None
+
+        try:
+            return _abs_url(info, (image.thumbnail or image.image).url)
+        except (ValueError, OSError):
+            return None
 
 
 @strawberry_django.type(CategoryAttribute)
@@ -318,6 +356,10 @@ class ListingType:
 
     description: strawberry.auto
     status: strawberry.auto
+
+    # MAKUTANONI_SELLER_MODERATION_FIELDS_V1
+    moderation_status: strawberry.auto
+    submitted_at: strawberry.auto
     is_featured: strawberry.auto
     views_count: strawberry.auto
 
@@ -382,7 +424,7 @@ def _public_listings_qs(filters: ListingsFilterInput):
     qs = (
         Listing.objects.select_related("dealer", "category")
         .prefetch_related("images", "attribute_values__attribute")
-        .filter(status=ListingStatus.PUBLISHED)
+        .filter(status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
     )
 
     if filters.featured_only is True:
@@ -442,6 +484,17 @@ def _upsert_listing_attributes(listing: Listing, attrs: list[AttributeKVInput]):
             attribute=allowed[key],
             defaults={"value": kv.value},
         )
+
+
+# MAKUTANONI_GRAPHQL_IMAGE_EDIT_GUARD_V1
+def require_editable_listing_images(listing: Listing) -> None:
+    """Reject seller image changes after submission or moderation."""
+    if (
+        listing.status != ListingStatus.DRAFT
+        or listing.moderation_status != ModerationStatus.PENDING
+        or listing.submitted_at is not None
+    ):
+        raise Exception("listing is locked for editing")
 
 
 # =====================================================
@@ -510,8 +563,52 @@ class CreateInquiryInput:
 # Query
 # =====================================================
 
+# MAKUTANONI_HERO_CMS_V1
+from market.models import HeroSlide
+
+
+@strawberry.type
+class HeroSlideType:
+    id: strawberry.ID
+    image_url: str
+    title: str
+    subtitle: str
+    sort_order: int
+
+
+
+# MAKUTANONI_HOMEPAGE_INVENTORY_V1
+@strawberry.type
+class HomepageInventory:
+    featured: list[ListingType]
+    recent: list[ListingType]
+    discover: list[ListingType]
+
+
+# MAKUTANONI_HOMEPAGE_CATEGORY_IMAGES_V1
+@strawberry.type
+class HomepageCategoryImagePool:
+    category_slug: str
+    image_urls: list[str]
+
+
 @strawberry.type
 class Query:
+    @strawberry.field
+    def hero_slides(self, info: Info) -> list[HeroSlideType]:
+        return [
+            HeroSlideType(
+                id=str(slide.pk),
+                image_url=_abs_url(info, slide.image.url) or slide.image.url,
+                title=slide.title,
+                subtitle=slide.subtitle,
+                sort_order=slide.sort_order,
+            )
+            for slide in HeroSlide.objects.filter(
+                is_active=True
+            ).exclude(image="").order_by("sort_order", "id")
+        ]
+
     @strawberry.field
     def me(self, info: Info) -> Optional[UserType]:
         user = info.context.request.user
@@ -531,6 +628,106 @@ class Query:
         )
 
     # ---------- Public ----------
+    # MAKUTANONI_CATEGORY_POOL_OPTIMIZED_V1
+    @strawberry.field
+    def homepage_category_images(
+        self, info: Info
+    ) -> list[HomepageCategoryImagePool]:
+        from django.db.models import OuterRef, Subquery, Window
+        from django.db.models.functions import RowNumber
+
+        cover_image = (
+            ListingImage.objects
+            .filter(listing_id=OuterRef("pk"))
+            .exclude(image="")
+            .order_by("-is_cover", "sort_order", "id")
+        )
+
+        rows = list(
+            Listing.objects
+            .filter(
+                category__is_active=True,
+                status=ListingStatus.PUBLISHED,
+                moderation_status=ModerationStatus.APPROVED,
+            )
+            .annotate(
+                homepage_image_id=Subquery(
+                    cover_image.values("pk")[:1]
+                )
+            )
+            .filter(homepage_image_id__isnull=False)
+            .annotate(
+                category_rank=Window(
+                    expression=RowNumber(),
+                    partition_by=[F("category_id")],
+                    order_by=[
+                        F("created_at").desc(),
+                        F("pk").desc(),
+                    ],
+                )
+            )
+            .filter(category_rank__lte=8)
+            .order_by("category_id", "category_rank")
+            .values_list(
+                "category__slug",
+                "homepage_image_id",
+            )
+        )
+
+        image_ids = [image_id for _, image_id in rows]
+
+        if not image_ids:
+            return []
+
+        images = (
+            ListingImage.objects
+            .filter(
+                pk__in=image_ids,
+                listing__category__is_active=True,
+                listing__status=ListingStatus.PUBLISHED,
+                listing__moderation_status=ModerationStatus.APPROVED,
+            )
+            .exclude(image="")
+            .select_related("listing__category")
+            .in_bulk()
+        )
+
+        pools = {}
+
+        for slug, image_id in rows:
+            image = images.get(image_id)
+
+            if not image:
+                continue
+
+            if image.listing.category.slug != slug:
+                continue
+
+            try:
+                url = _abs_url(
+                    info,
+                    (image.thumbnail or image.image).url,
+                )
+            except (ValueError, OSError):
+                continue
+
+            if not url:
+                continue
+
+            urls = pools.setdefault(slug, [])
+
+            if url not in urls and len(urls) < 8:
+                urls.append(url)
+
+        return [
+            HomepageCategoryImagePool(
+                category_slug=slug,
+                image_urls=urls,
+            )
+            for slug, urls in pools.items()
+            if urls
+        ]
+
     @strawberry.field
     def categories(self) -> list[CategoryType]:
         return list(Category.objects.all().order_by("name"))
@@ -558,6 +755,94 @@ class Query:
         qs = _public_listings_qs(filters)
         return list(qs[pagination.offset : pagination.offset + pagination.limit])
 
+
+    @strawberry.field
+    def homepage_inventory(
+        self,
+        filters: Optional[ListingsFilterInput] = None,
+    ) -> HomepageInventory:
+        import random
+
+        filters = filters or ListingsFilterInput()
+        base = _public_listings_qs(filters)
+
+        rows = list(
+            base.order_by("-created_at", "-pk")
+            .values_list("pk", "is_featured")
+        )
+
+        all_ids = [pk for pk, _ in rows]
+        featured_pool = [pk for pk, featured in rows if featured]
+
+        rng = random.SystemRandom()
+
+        def pick(pool, count):
+            return rng.sample(pool, min(count, len(pool)))
+
+        # LIFO: newest inventory first
+        recent_ids = all_ids[:8]
+        used = set(recent_ids)
+
+        # Featured: rotate across eligible featured inventory
+        featured_ids = pick(
+            [pk for pk in featured_pool if pk not in used],
+            8,
+        )
+
+        used.update(featured_ids)
+
+        # Fill featured positions if inventory overlaps
+        if len(featured_ids) < 8:
+            featured_ids += pick(
+                [pk for pk in featured_pool
+                 if pk not in featured_ids],
+                8 - len(featured_ids),
+            )
+
+        used.update(featured_ids)
+
+        # Discover: mix older, newer and random inventory
+        remaining = [
+            pk for pk in all_ids if pk not in used
+        ]
+
+        midpoint = (len(remaining) + 1) // 2
+
+        newer_pool = remaining[:midpoint]
+        older_pool = remaining[midpoint:]
+
+        discover_ids = pick(older_pool, 3)
+        discover_ids += pick(newer_pool, 2)
+
+        discover_ids += pick(
+            [pk for pk in remaining
+             if pk not in discover_ids],
+            8 - len(discover_ids),
+        )
+
+        rng.shuffle(discover_ids)
+
+        selected_ids = set(
+            featured_ids + recent_ids + discover_ids
+        )
+
+        objects = {
+            obj.pk: obj
+            for obj in base.filter(pk__in=selected_ids)
+        }
+
+        def hydrate(ids):
+            return [
+                objects[pk] for pk in ids
+                if pk in objects
+            ]
+
+        return HomepageInventory(
+            featured=hydrate(featured_ids),
+            recent=hydrate(recent_ids),
+            discover=hydrate(discover_ids),
+        )
+
     @strawberry.field
     def listings_page(
         self,
@@ -584,12 +869,51 @@ class Query:
             results=results,
         )
 
+    # MAKUTANONI_PUBLIC_SELLER_INVENTORY_V1
+    @strawberry.field
+    def more_from_seller(
+        self, listing_id: strawberry.ID
+    ) -> list[ListingType]:
+        """Return up to five other public assets from the same seller."""
+
+        raw_id = str(listing_id)
+
+        if (
+            not raw_id.isascii()
+            or not raw_id.isdecimal()
+            or len(raw_id) > 19
+        ):
+            return []
+
+        pk = int(raw_id)
+
+        if pk < 1 or pk > 9223372036854775807:
+            return []
+
+        base = _public_listings_qs(ListingsFilterInput())
+
+        seller_id = (
+            base.filter(pk=pk)
+            .order_by()
+            .values_list("dealer_id", flat=True)
+            .first()
+        )
+
+        if seller_id is None:
+            return []
+
+        return list(
+            base.filter(dealer_id=seller_id)
+            .exclude(pk=pk)
+            .order_by("-created_at", "-pk")[:5]
+        )
+
     @strawberry.field
     def listing(self, listing_id: strawberry.ID) -> Optional[ListingType]:
         return (
             Listing.objects.select_related("dealer", "category")
             .prefetch_related("images", "attribute_values__attribute")
-            .filter(id=listing_id, status=ListingStatus.PUBLISHED)
+            .filter(id=listing_id, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .first()
         )
 
@@ -598,7 +922,7 @@ class Query:
         return (
             Listing.objects.select_related("dealer", "category")
             .prefetch_related("images", "attribute_values__attribute")
-            .filter(slug=slug, status=ListingStatus.PUBLISHED)
+            .filter(slug=slug, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .first()
         )
 
@@ -606,7 +930,7 @@ class Query:
     @strawberry.field
     def category_views_totals(self, info: Info, limit: int = 20) -> list[CategoryViewsTotal]:
         rows = (
-            Listing.objects.filter(status=ListingStatus.PUBLISHED)
+            Listing.objects.filter(status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .values("category_id", "category__name", "category__slug")
             .annotate(
                 listings_count=Count("id"),
@@ -634,7 +958,7 @@ class Query:
         return list(
             Listing.objects.select_related("dealer", "category")
             .prefetch_related("images", "attribute_values__attribute")
-            .filter(status=ListingStatus.PUBLISHED)
+            .filter(status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .order_by("-views_count", "-created_at")[:limit]
         )
 
@@ -646,7 +970,7 @@ class Query:
         base_qs = (
             Listing.objects.select_related("dealer", "category")
             .prefetch_related("images", "attribute_values__attribute")
-            .filter(status=ListingStatus.PUBLISHED, is_featured=True)
+            .filter(status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED, is_featured=True)
         )
 
         forced = base_qs.filter(spotlight_date=today).order_by("-updated_at", "-created_at").first()
@@ -706,8 +1030,25 @@ class Query:
 
     @strawberry.field
     def unread_leads_count(self, info: Info) -> int:
-        dealer = require_dealer(info)
-        return InquiryLead.objects.filter(dealer=dealer, is_read=False).count()
+        user = require_user(info)
+        prof = require_profile(user)
+
+        is_allowed = (
+            prof.role in (UserProfile.Roles.DEALER, UserProfile.Roles.STAFF)
+            or user.is_staff
+            or user.is_superuser
+        )
+        if not is_allowed:
+            raise Exception("Dealer access required.")
+
+        dealer = get_dealer_profile_or_none(user)
+        if dealer is None:
+            return 0
+
+        return InquiryLead.objects.filter(
+            dealer=dealer,
+            is_read=False,
+        ).count()
 
     @strawberry.field
     def my_favorites(self, info: Info, pagination: Optional[PaginationInput] = None) -> list[ListingType]:
@@ -732,47 +1073,146 @@ class Query:
 class Mutation:
     # ---------- Auth ----------
     @strawberry.mutation
-    def register(self, username: str, email: str, password: str) -> AuthPayload:
-        User = get_user_model()
-        if User.objects.filter(username=username).exists():
-            raise Exception("Username already taken.")
-        if email and User.objects.filter(email=email).exists():
-            raise Exception("Email already in use.")
+    # MAKUTANONI_PASSWORDLESS_REGISTRATION_V1
+    def register(
+        self,
+        info: Info,
+        username: str,
+        email: str,
+    ) -> RegistrationPayload:
+        from accounts.services.auth_guards import guard_graphql
 
-        with transaction.atomic():
-            user = User.objects.create_user(username=username, email=email, password=password)
-            UserProfile.objects.get_or_create(user=user, defaults={"role": UserProfile.Roles.CUSTOMER})
+        guard_graphql(info, "register", email=email)
 
-        refresh = RefreshToken.for_user(user)
-        return AuthPayload(
-            user=user,
-            tokens=AuthTokens(access=str(refresh.access_token), refresh=str(refresh)),
+        import logging
+
+        from django.db import transaction
+
+        from accounts.services.authentication import (
+            AccountAuthenticationError,
+            register_account,
+        )
+        from accounts.services.email_verification import (
+            send_verification_email,
         )
 
-    @strawberry.mutation
-    def login(self, info: Info, username: str, password: str) -> AuthPayload:
-        user = authenticate(username=username, password=password)
-        if not user:
-            raise Exception("Invalid username or password.")
-        require_profile(user)
-        refresh = RefreshToken.for_user(user)
-        return AuthPayload(
-            user=user,
-            tokens=AuthTokens(access=str(refresh.access_token), refresh=str(refresh)),
-        )
-
-    @strawberry.mutation
-    def refresh_token(self, refresh: str) -> AuthTokens:
         try:
-            token = RefreshToken(refresh)
-            access = str(token.access_token)
-            return AuthTokens(access=access, refresh=refresh)
-        except Exception:
-            raise Exception("Invalid refresh token.")
+            user = register_account(
+                username=username,
+                email=email,
+            )
+
+        except AccountAuthenticationError as exc:
+            raise Exception(str(exc)) from None
+
+        def deliver_verification():
+            try:
+                send_verification_email(user.pk)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Registration verification delivery failed "
+                    "for user_id=%s",
+                    user.pk,
+                )
+
+        transaction.on_commit(deliver_verification)
+
+        return RegistrationPayload(
+            verification_required=True,
+            message=(
+                "Account created. Check your email to verify "
+                "your account. If the message does not arrive, "
+                "request another verification email."
+            ),
+        )
+
+    @strawberry.mutation
+    def login(
+        self,
+        info: Info,
+        email: str,
+        password: str,
+    ) -> AuthPayload:
+        from accounts.services.auth_guards import guard_graphql
+
+        guard_graphql(info, "login", email=email)
+
+        from accounts.services.authentication import (
+            AccountAuthenticationError,
+            authenticate_verified_account,
+        )
+
+        try:
+            user = authenticate_verified_account(
+                email=email,
+                password=password,
+            )
+
+        except AccountAuthenticationError as exc:
+            raise Exception(str(exc)) from None
+
+        require_profile(user)
+
+        refresh = RefreshToken.for_user(user)
+
+        return AuthPayload(
+            user=user,
+            tokens=AuthTokens(
+                access=str(refresh.access_token),
+                refresh=str(refresh),
+            ),
+        )
+
+    # MAKUTANONI_SECURE_SESSION_MUTATIONS_V1
+    @strawberry.mutation
+    # MAKUTANONI_VERIFIED_REFRESH_V1
+    def refresh_token(self, info: Info, refresh: str) -> AuthTokens:
+        from accounts.services.auth_guards import guard_graphql
+
+        guard_graphql(info, "refresh")
+
+        from accounts.services.sessions import (
+            refresh_verified_session,
+        )
+        from rest_framework_simplejwt.exceptions import (
+            TokenError,
+            InvalidToken,
+        )
+        from rest_framework.exceptions import (
+            AuthenticationFailed,
+            ValidationError,
+        )
+
+        try:
+            result = refresh_verified_session(refresh)
+
+            return AuthTokens(
+                access=result["access"],
+                refresh=result["refresh"],
+            )
+
+        except (
+            TokenError,
+            InvalidToken,
+            AuthenticationFailed,
+            ValidationError,
+        ):
+            raise Exception(
+                "Invalid refresh token."
+            ) from None
 
     @strawberry.mutation
     def logout(self, refresh: str) -> bool:
-        return True
+        from rest_framework_simplejwt.exceptions import TokenError
+
+        try:
+            token = RefreshToken(refresh)
+            token.blacklist()
+            return True
+
+        except TokenError:
+            # Expired, invalid or already revoked token.
+            return False
 
     # ---------- Dealer ----------
     @strawberry.mutation
@@ -854,20 +1294,123 @@ class Mutation:
     @strawberry.mutation
     def update_listing(self, info: Info, listing_id: strawberry.ID, input: UpdateListingInput) -> ListingType:
         dealer = require_dealer(info)
-        listing = Listing.objects.filter(id=listing_id, dealer=dealer).first()
-        if not listing:
-            raise Exception("Listing not found.")
 
-        for field, value in input.__dict__.items():
-            if field == "attributes":
-                continue
-            if value is not None:
-                setattr(listing, field, value)
+        # MAKUTANONI_SELLER_EDIT_LOCK_V1
+        with transaction.atomic():
+            listing = (
+                Listing.objects.select_for_update()
+                .filter(id=listing_id, dealer=dealer)
+                .first()
+            )
 
-        listing.save()
+            if not listing:
+                raise Exception("Listing not found.")
 
-        if input.attributes:
-            _upsert_listing_attributes(listing, input.attributes)
+            if (
+                listing.status != ListingStatus.DRAFT
+                or listing.moderation_status != ModerationStatus.PENDING
+                or listing.submitted_at is not None
+            ):
+                raise Exception("listing is locked for editing")
+
+            # MAKUTANONI_PROMOTION_PRIVILEGE_GUARD_V1
+            management_only_fields = (
+                "is_featured",
+                "spotlight_date",
+                "spotlight_pinned",
+            )
+
+            if any(
+                getattr(input, field, None) is not None
+                for field in management_only_fields
+            ):
+                raise Exception(
+                    "promotional fields require management privileges"
+                )
+
+            for field, value in input.__dict__.items():
+                if field == "attributes":
+                    continue
+                if value is not None:
+                    setattr(listing, field, value)
+
+            listing.save()
+
+            if input.attributes:
+                _upsert_listing_attributes(listing, input.attributes)
+
+        return listing
+
+    # MAKUTANONI_SELLER_SUBMISSION_MUTATION_V1
+    @strawberry.mutation
+    def submit_listing(
+        self,
+        info: Info,
+        listing_id: strawberry.ID,
+    ) -> ListingType:
+        dealer = require_dealer(info)
+
+        with transaction.atomic():
+            listing = (
+                Listing.objects.select_for_update()
+                .filter(id=listing_id, dealer=dealer)
+                .first()
+            )
+
+            if not listing:
+                raise Exception("Listing not found.")
+
+            if (
+                listing.status != ListingStatus.DRAFT
+                or listing.moderation_status != ModerationStatus.PENDING
+            ):
+                raise Exception("Listing is not eligible for submission.")
+
+            # MAKUTANONI_DESCRIPTION_READINESS_GUARD_V1
+            # Existing submissions remain idempotent.
+            if listing.submitted_at is None:
+                if not (listing.description or "").strip():
+                    raise Exception(
+                        "Listing description is required before submission."
+                    )
+
+                # MAKUTANONI_IMAGE_READINESS_GUARD_V1
+                if not listing.images.exists():
+                    raise Exception(
+                        "At least one listing image is required before submission."
+                    )
+
+                # MAKUTANONI_REQUIRED_ATTRIBUTE_SUBMISSION_GUARD_V1
+                required_attributes = CategoryAttribute.objects.filter(
+                    category=listing.category,
+                    is_required=True,
+                )
+
+                for attribute in required_attributes:
+                    stored = ListingAttributeValue.objects.filter(
+                        listing=listing,
+                        attribute=attribute,
+                    ).first()
+
+                    value = stored.value if stored is not None else None
+
+                    if (
+                        value is None
+                        or isinstance(value, str) and not value.strip()
+                        or isinstance(value, (list, dict)) and not value
+                    ):
+                        raise Exception(
+                            f"Missing required category attribute: {attribute.key}"
+                        )
+
+                listing.submitted_at = timezone.now()
+                listing.save(update_fields=["submitted_at"])
+
+                # MAKUTANONI_BUSINESS_EVENT_INTEGRATION_V1
+                from accounts.services.notifications import (
+                    enqueue_listing_submitted,
+                )
+                enqueue_listing_submitted(listing)
 
         return listing
 
@@ -877,6 +1420,14 @@ class Mutation:
         listing = Listing.objects.filter(id=listing_id, dealer=dealer).first()
         if not listing:
             raise Exception("Listing not found.")
+
+        # MAKUTANONI_PUBLISH_GUARD_V1
+        if (
+            listing.moderation_status != ModerationStatus.APPROVED
+            or listing.submitted_at is None
+        ):
+            raise Exception("moderation approval required")
+
         listing.status = ListingStatus.PUBLISHED
         listing.save(update_fields=["status"])
         return listing
@@ -920,16 +1471,54 @@ class Mutation:
             raise Exception("Image not found.")
 
         with transaction.atomic():
-            ListingImage.objects.filter(listing=image.listing, is_cover=True).update(is_cover=False)
+            # MAKUTANONI_GRAPHQL_COVER_EDIT_LOCK_V1
+            locked_listing = (
+                Listing.objects.select_for_update()
+                .get(pk=image.listing_id, dealer=dealer)
+            )
+
+            require_editable_listing_images(locked_listing)
+
+            ListingImage.objects.filter(
+                listing=locked_listing,
+                is_cover=True,
+            ).update(is_cover=False)
+
             image.is_cover = True
             image.save(update_fields=["is_cover"])
+
         return True
 
     @strawberry.mutation
     def delete_listing_image(self, info: Info, image_id: strawberry.ID) -> bool:
         dealer = require_dealer(info)
-        deleted, _ = ListingImage.objects.filter(id=image_id, listing__dealer=dealer).delete()
-        return deleted > 0
+
+        # MAKUTANONI_GRAPHQL_DELETE_EDIT_LOCK_V1
+        with transaction.atomic():
+            image = (
+                ListingImage.objects.filter(
+                    id=image_id,
+                    listing__dealer=dealer,
+                )
+                .first()
+            )
+
+            if not image:
+                return False
+
+            locked_listing = (
+                Listing.objects.select_for_update()
+                .get(pk=image.listing_id, dealer=dealer)
+            )
+
+            require_editable_listing_images(locked_listing)
+
+            deleted, _ = ListingImage.objects.filter(
+                pk=image.pk,
+                listing=locked_listing,
+            ).delete()
+
+            return deleted > 0
 
     @strawberry.mutation
     def reorder_listing_images(self, info: Info, listing_id: strawberry.ID, image_ids: list[strawberry.ID]) -> bool:
@@ -939,44 +1528,109 @@ class Mutation:
         if not listing:
             raise Exception("Listing not found.")
 
-        images = {str(img.id): img for img in ListingImage.objects.filter(listing=listing)}
-
+        # MAKUTANONI_GRAPHQL_REORDER_EDIT_LOCK_V1
         with transaction.atomic():
+            locked_listing = (
+                Listing.objects.select_for_update()
+                .get(pk=listing.pk, dealer=dealer)
+            )
+
+            require_editable_listing_images(locked_listing)
+
+            images = {
+                str(img.id): img
+                for img in ListingImage.objects.filter(
+                    listing=locked_listing
+                )
+            }
+
             for index, img_id in enumerate(image_ids):
                 img = images.get(str(img_id))
                 if img:
                     img.sort_order = index
                     img.save(update_fields=["sort_order"])
+
         return True
 
     @strawberry.mutation
-    def upload_listing_images(self, info: Info, listing_id: strawberry.ID, files: List[Upload]) -> List[ListingImageType]:
+    def upload_listing_images(
+        self, info: Info, listing_id: strawberry.ID,
+        files: List[Upload]
+    ) -> List[ListingImageType]:
+        # MAKUTANONI_GRAPHQL_LIMIT_V2
+        from django.core.exceptions import ValidationError
+        from market.utils.image_sanitizer import sanitize_listing_image
+
         dealer = require_dealer(info)
-        listing = Listing.objects.filter(id=listing_id, dealer=dealer).first()
+
+        listing = Listing.objects.filter(
+            id=listing_id, dealer=dealer
+        ).first()
+
         if not listing:
             raise Exception("Listing not found.")
 
-        max_sort = (
-            ListingImage.objects.filter(listing=listing)
-            .order_by("-sort_order")
-            .values_list("sort_order", flat=True)
-            .first()
-        )
-        next_sort = int(max_sort or 0)
+        if not files:
+            raise ValidationError("Please select at least one image.")
 
-        created = []
+        if len(files) > 5:
+            raise ValidationError(
+                "Maximum 5 images allowed per listing."
+            )
+
+        # Validate the complete batch before writing any files.
+        safe_files = [
+            sanitize_listing_image(f)
+            for f in files
+        ]
+
         with transaction.atomic():
-            has_cover = ListingImage.objects.filter(listing=listing, is_cover=True).exists()
+            # Lock the parent listing to serialize concurrent uploads.
+            # MAKUTANONI_GRAPHQL_UPLOAD_EDIT_LOCK_V1
+            locked_listing = (
+                Listing.objects.select_for_update()
+                .get(pk=listing.pk, dealer=dealer)
+            )
 
-            for f in files:
+            require_editable_listing_images(locked_listing)
+
+            existing_count = ListingImage.objects.filter(
+                listing=listing
+            ).count()
+
+            if existing_count + len(safe_files) > 5:
+                raise ValidationError(
+                    f"Maximum 5 images per listing. "
+                    f"This listing already has {existing_count}."
+                )
+
+            max_sort = (
+                ListingImage.objects.filter(listing=listing)
+                .order_by("-sort_order")
+                .values_list("sort_order", flat=True)
+                .first()
+            )
+
+            next_sort = int(max_sort or 0)
+
+            has_cover = ListingImage.objects.filter(
+                listing=listing,
+                is_cover=True,
+            ).exists()
+
+            created = []
+
+            for safe_file in safe_files:
                 next_sort += 1
-                img = ListingImage.objects.create(
+
+                image = ListingImage.objects.create(
                     listing=listing,
-                    image=f,
+                    image=safe_file,
                     sort_order=next_sort,
                     is_cover=False,
                 )
-                created.append(img)
+
+                created.append(image)
 
             if not has_cover and created:
                 created[0].is_cover = True
@@ -985,6 +1639,38 @@ class Mutation:
         return created
 
     # ---------- Leads ----------
+    # MAKUTANONI_INDIVIDUAL_LEAD_READ_V1
+    @strawberry.mutation
+    def mark_lead_read(
+        self,
+        info: Info,
+        lead_id: strawberry.ID,
+    ) -> bool:
+        dealer = require_dealer(info)
+
+        try:
+            inquiry_id = int(lead_id)
+        except (TypeError, ValueError):
+            raise Exception("Inquiry not found.")
+
+        if inquiry_id <= 0 or inquiry_id > 9223372036854775807:
+            raise Exception("Inquiry not found.")
+
+        leads = InquiryLead.objects.filter(
+            id=inquiry_id,
+            dealer=dealer,
+        )
+
+        if not leads.exists():
+            raise Exception("Inquiry not found.")
+
+        leads.filter(is_read=False).update(
+            is_read=True,
+            read_at=timezone.now(),
+        )
+
+        return True
+
     @strawberry.mutation
     def mark_all_leads_read(self, info: Info) -> bool:
         dealer = require_dealer(info)
@@ -999,7 +1685,7 @@ class Mutation:
     def create_inquiry(self, listing_id: strawberry.ID, input: CreateInquiryInput) -> InquiryLeadType:
         listing = (
             Listing.objects.select_related("dealer", "category")
-            .filter(id=listing_id, status=ListingStatus.PUBLISHED)
+            .filter(id=listing_id, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED)
             .first()
         )
         if not listing:
@@ -1019,7 +1705,7 @@ class Mutation:
     @strawberry.mutation
     def toggle_favorite(self, info: Info, listing_id: strawberry.ID) -> bool:
         user = require_user(info)
-        listing = Listing.objects.filter(id=listing_id, status=ListingStatus.PUBLISHED).first()
+        listing = Listing.objects.filter(id=listing_id, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED).first()
         if not listing:
             raise Exception("Listing not found.")
 
@@ -1033,7 +1719,7 @@ class Mutation:
 
     @strawberry.mutation
     def increment_listing_view(self, listing_id: strawberry.ID) -> int:
-        listing = Listing.objects.filter(id=listing_id, status=ListingStatus.PUBLISHED).first()
+        listing = Listing.objects.filter(id=listing_id, status=ListingStatus.PUBLISHED, moderation_status=ModerationStatus.APPROVED).first()
         if not listing:
             raise Exception("Listing not found.")
         Listing.objects.filter(pk=listing.pk).update(views_count=F("views_count") + 1)
@@ -1042,3 +1728,6 @@ class Mutation:
 
 
 schema = strawberry.Schema(query=Query, mutation=Mutation)
+
+# MAKUTANONI_VERIFIED_AUTH_INTEGRATION_V1
+# MAKUTANONI_AUTH_ENDPOINT_GUARDS_V1

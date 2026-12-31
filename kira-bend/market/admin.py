@@ -19,7 +19,24 @@ from .models import (
 
 @admin.action(description="✅ Approve selected (keeps current status)")
 def approve_selected(modeladmin, request, queryset):
-    updated = queryset.update(moderation_status=ModerationStatus.APPROVED)
+    # MAKUTANONI_V2_ADMIN_APPROVAL_GUARD_V1
+    # V2 listings require formal submission before approval.
+    # V1 listings retain their existing approval workflow.
+    if queryset.model is Listing:
+        eligible = queryset.filter(submitted_at__isnull=False)
+        updated = eligible.update(
+            moderation_status=ModerationStatus.APPROVED
+        )
+        skipped = queryset.count() - updated
+        modeladmin.message_user(
+            request,
+            f"Approved: {updated}. Skipped: {skipped} (not submitted)."
+        )
+        return
+
+    updated = queryset.update(
+        moderation_status=ModerationStatus.APPROVED
+    )
     modeladmin.message_user(request, f"Approved: {updated}")
 
 
@@ -40,6 +57,13 @@ def reject_selected(modeladmin, request, queryset):
 def approve_and_publish(modeladmin, request, queryset):
     ok, skipped = 0, 0
     for obj in queryset:
+        # MAKUTANONI_V2_ADMIN_SUBMISSION_GUARD_V1
+        # V2 listings must be formally submitted before approval/publication.
+        # Preserve the existing V1 workflow.
+        if isinstance(obj, Listing) and obj.submitted_at is None:
+            skipped += 1
+            continue
+
         try:
             obj.moderation_status = ModerationStatus.APPROVED
             obj.status = ListingStatus.PUBLISHED
@@ -169,8 +193,19 @@ class ListingAdmin(admin.ModelAdmin):
     inlines = [ListingImageInline, ListingAttributeValueInline]
     ordering = ("-created_at",)
 
+    # MAKUTANONI_V2_ADMIN_FORM_LIFECYCLE_GUARD_V1
+    # Lifecycle fields are controlled by submission/review actions.
+    # Display their values, but prevent direct form editing.
+    readonly_fields = (
+        "status",
+        "moderation_status",
+        "submitted_at",
+    )
+
     # Quick edits
-    list_editable = ("status", "moderation_status", "is_featured")
+    # MAKUTANONI_V2_ADMIN_QUICK_EDIT_GUARD_V1
+    # Publication and moderation must use controlled review actions.
+    list_editable = ("is_featured",)
 
     actions = [
         approve_selected,
@@ -186,3 +221,48 @@ class FavoriteV2Admin(admin.ModelAdmin):
     search_fields = ("user__username", "user__email", "listing__title", "listing__slug")
     autocomplete_fields = ("user", "listing")
     ordering = ("-created_at",)
+
+
+# MAKUTANONI_HERO_CMS_V1
+from django import forms
+from django.utils.html import format_html
+from .models import HeroSlide
+from market.utils.image_sanitizer import sanitize_listing_image
+
+
+class HeroSlideForm(forms.ModelForm):
+    class Meta:
+        model = HeroSlide
+        fields = "__all__"
+
+    def clean_image(self):
+        image = self.cleaned_data["image"]
+        if "image" in self.changed_data:
+            return sanitize_listing_image(image)
+        return image
+
+
+@admin.register(HeroSlide)
+class HeroSlideAdmin(admin.ModelAdmin):
+    form = HeroSlideForm
+
+    list_display = (
+        "preview", "title", "sort_order",
+        "is_active", "updated_at",
+    )
+
+    list_editable = ("sort_order", "is_active")
+    list_filter = ("is_active",)
+    readonly_fields = ("preview", "created_at", "updated_at")
+    ordering = ("sort_order", "id")
+
+    @admin.display(description="Photograph")
+    def preview(self, obj):
+        if obj and obj.image:
+            return format_html(
+                '<img src="{}" style="width:140px;'
+                'height:85px;object-fit:cover;'
+                'border-radius:6px;" />',
+                obj.image.url,
+            )
+        return "No image"

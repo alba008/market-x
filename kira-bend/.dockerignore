@@ -1,0 +1,39 @@
+# Secrets and local configuration
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+
+# Python temporary files
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Local databases and backups
+*.sqlite3
+*.db
+*.dump
+*.bak
+*.backup
+*.DRAFT.txt
+*.before-*
+
+# Development and version control
+.git/
+.gitignore
+.DS_Store
+.vscode/
+.idea/
+
+# Runtime data
+media/
+staticfiles/
+logs/
+*.log

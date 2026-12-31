@@ -1,4 +1,4 @@
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from accounts.authentication import VerifiedJWTAuthentication
 
 
 class JWTAuthMiddleware:
@@ -8,7 +8,7 @@ class JWTAuthMiddleware:
     """
     def __init__(self, get_response):
         self.get_response = get_response
-        self.jwt_auth = JWTAuthentication()
+        self.jwt_auth = VerifiedJWTAuthentication()
 
     def __call__(self, request):
         # If already authenticated by session, leave it
@@ -26,3 +26,5 @@ class JWTAuthMiddleware:
             pass
 
         return self.get_response(request)
+
+# MAKUTANONI_VERIFIED_AUTH_INTEGRATION_V1

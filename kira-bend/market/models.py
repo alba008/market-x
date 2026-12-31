@@ -155,23 +155,67 @@ class PublishRulesMixin:
 # -------------------------
 class Category(models.Model):
     """
-    Marketplace category / vertical.
-    Examples: Cars, Real Estate, Electronics, Heavy Machines...
+    Marketplace category tree.
+
+    Parent examples:
+      Vehicles, Electronics, Real Estate, Heavy Machines, Minerals
+
+    Child examples:
+      Cars, Motorcycles, Excavators, Gold, Tanzanite
     """
+
     name = models.CharField(max_length=80)
     slug = models.SlugField(unique=True)
+
+    parent = models.ForeignKey(
+        "self",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="subcategories",
+    )
+
+    icon = models.CharField(max_length=80, blank=True)
+    image = models.ImageField(upload_to="categories/", blank=True, null=True)
+
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["name"]
-        indexes = [models.Index(fields=["slug"])]
+        ordering = ["parent__name", "sort_order", "name"]
+        indexes = [
+            models.Index(
+                fields=["slug"],
+                name="market_cate_slug_44b033_idx",
+            ),
+            models.Index(
+                fields=["parent"],
+                name="market_category_parent_id_idx",
+            ),
+            models.Index(
+                fields=["is_active"],
+                name="market_category_is_active_idx",
+            ),
+        ]
 
     def __str__(self) -> str:
+        if self.parent:
+            return f"{self.parent.name} > {self.name}"
         return self.name
+
+    @property
+    def is_parent(self) -> bool:
+        return self.parent_id is None
+
+    @property
+    def is_subcategory(self) -> bool:
+        return self.parent_id is not None
 
 
 # -------------------------
-# Universal Listing (V2)
+# Universal Listing V2
 # -------------------------
 class Listing(PublishRulesMixin, models.Model):
     """
@@ -216,6 +260,13 @@ class Listing(PublishRulesMixin, models.Model):
     )
 
     status = models.CharField(max_length=16, choices=ListingStatus.choices, default=ListingStatus.DRAFT)
+
+    # MAKUTANONI_SUBMISSION_TIMESTAMP_V1
+    submitted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+    )
     is_featured = models.BooleanField(default=False)
 
     # ✅ Required: migration 0005 added these and code references them
@@ -361,6 +412,15 @@ class ListingAttributeValue(models.Model):
 # -------------------------
 class ListingImage(models.Model):
     listing = models.ForeignKey(Listing, related_name="images", on_delete=models.CASCADE)
+
+    # MAKUTANONI_IMAGE_UPLOAD_ID_V1
+    # Nullable for existing photos; unique for retry-safe uploads.
+    upload_id = models.UUIDField(
+        null=True,
+        blank=True,
+        unique=True,
+        editable=False,
+    )
 
     # Keep these paths stable for new code; old migrations still reference listing_v2_image_path via Migration file
     image = models.ImageField(upload_to="listings/v2/images/")
@@ -586,3 +646,22 @@ class Favorite(models.Model):
 
     def __str__(self):
         return f"{self.user_id} ♥ {self.listing_id}"
+
+
+# MAKUTANONI_HERO_CMS_V1
+class HeroSlide(models.Model):
+    image = models.ImageField(upload_to="homepage/hero/")
+    title = models.CharField(max_length=180, blank=True)
+    subtitle = models.CharField(max_length=350, blank=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        verbose_name = "Hero slide"
+        verbose_name_plural = "Hero slides"
+
+    def __str__(self):
+        return self.title or f"Hero slide {self.pk or 'New'}"

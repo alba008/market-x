@@ -1,3 +1,5 @@
+from market.sitemap_views import sitemap_xml
+from market.seo_views import listing_seo_preview
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
@@ -18,6 +20,10 @@ graphql_view = csrf_exempt(GraphQLView.as_view(schema=schema))
 
 
 urlpatterns = [
+    path("seo-preview/sitemap.xml", sitemap_xml),
+    path("seo-preview/listing/<int:listing_id>/", listing_seo_preview),
+    path("api/auth/", include("accounts.urls")),
+    path("api/opportunities/", include("opportunities.urls")),
     path("admin/", admin.site.urls),
     path("health/", health),
 
