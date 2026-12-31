@@ -2,9 +2,48 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>kira-frontend</title>
+    <link rel="icon" type="image/png" href="/favicon-16x16.png?v=m-brand-20261224" sizes="16x16" />
+    <link rel="icon" type="image/png" href="/favicon-32x32.png?v=m-brand-20261224" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <meta name="theme-color" content="#000000" />    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Makutanoni-Market</title>
+    <!-- MAKUTANONI_EARLY_TOKEN_PRIVACY_V1 -->
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <script>
+      (function () {
+        var path = window.location.pathname;
+
+        if (!/^\/(verify-email|reset-password)\/?$/.test(path)) {
+          return;
+        }
+
+        var fragment = new URLSearchParams(
+          window.location.hash.slice(1)
+        );
+
+        var query = new URLSearchParams(
+          window.location.search
+        );
+
+        var token = fragment.get("token") ||
+          query.get("token") || "";
+
+        if (token) {
+          window.__makutanoniAccountToken = token;
+
+          window.history.replaceState(
+            window.history.state,
+            "",
+            path
+          );
+        }
+      })();
+    </script>
+    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9720126881739488"
+  crossorigin="anonymous"></script>
+
   </head>
   <body>
     <div id="root"></div>

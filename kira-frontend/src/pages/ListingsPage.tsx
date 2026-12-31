@@ -1,505 +1,291 @@
-// src/pages/ListingsPage.tsx
-import { useMemo, useState } from "react";
+import { friendlyGraphQLErrorMessage } from "../graphql/friendlyErrors";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { gql, useMutation, useQuery } from "urql";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery } from "urql";
-
-import Grid from "@mui/material/Grid";
-import {
-  Box,
-  Card,
-  CardContent,
-  Typography,
-  Stack,
-  TextField,
-  Button,
-  Chip,
-  Divider,
-  Skeleton,
-  Drawer,
-  IconButton,
-  Slider,
-  FormControlLabel,
-  Switch,
-  Alert,
-  Pagination,
-} from "@mui/material";
-
-import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import { Alert, Box, Button, Checkbox, CircularProgress, Container, Divider, Drawer, FormControlLabel, IconButton, MenuItem, Pagination, Select, Stack, TextField, Typography } from "@mui/material";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
-import ClearRoundedIcon from "@mui/icons-material/ClearRounded";
-import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
+import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import InputAdornment from "@mui/material/InputAdornment";
 
-type ListingImage = {
-  id?: string | number;
-  isCover?: boolean;
-  sortOrder?: number | null;
-  imageUrl?: string | null;
-  thumbnailUrl?: string | null;
-};
+import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
+import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
+import MarketplaceCategoryFilter from "../components/MarketplaceCategoryFilter";
+import AdBanner from "../components/AdBanner";
+import { listingSpecs, type ListingAttribute } from "../utils/listingDisplay";
 
-const TEXT_MAIN = "rgba(244,246,248,0.96)";
-const TEXT_MID = "rgba(244,246,248,0.72)";
-const BORDER = "rgba(244,246,248,0.12)";
-const CARD_BG = "rgba(255,255,255,0.06)";
-const GOLD = "#C9A24D";
+import MakutanoniProductCard from "../components/MakutanoniProductCard";
+import { CATEGORIES_QUERY } from "../graphql/listing_manage.ts";
 
-const LISTINGS_PAGE_QUERY = `
-  query ListingsPage($filters: ListingsFilterInput, $pagination: PaginationInput) {
-    listingsPage(filters: $filters, pagination: $pagination) {
-      totalCount
-      pageInfo { limit offset hasNext hasPrev }
-      results {
-        id
-        title
-        slug
-        price
-        currency
-        year
-        make
-        model
-        mileage
-        city
-        region
-        country
-        isFeatured
-        images {
-          id
-          isCover
-          sortOrder
-          imageUrl
-          thumbnailUrl
-        }
-      }
-    }
-  }
-`;
-
-/* ============================
-   Image helpers
-============================ */
-function safeAbsUrl(url: string) {
-  const v = (url || "").trim();
-  if (!v) return "";
-  if (/^https?:\/\//i.test(v)) return v;
-
-  const base =
-    (import.meta.env.VITE_MEDIA_BASE_URL ||
-      import.meta.env.VITE_BACKEND_URL ||
-      "").trim();
-
-  if (!base) return v;
-  return `${base.replace(/\/+$/, "")}/${v.replace(/^\/+/, "")}`;
+const GOLD = "#171717", INK = "#171717", MUTED = "#666666", BORDER = "#E4E4E4";
+const LISTINGS_QUERY = gql`query UnifiedListings($filters:ListingsFilterInput,$pagination:PaginationInput){ listingsPage(filters:$filters,pagination:$pagination){ totalCount results { id title price currency city region country isFeatured createdAt viewsCount
+category { id slug name }
+attributeValues {
+  value
+  attribute { key label }
 }
-
-function sortImages(images: ListingImage[] = []) {
-  return [...images].sort((a, b) => {
-    const aCover = a.isCover ? 1 : 0;
-    const bCover = b.isCover ? 1 : 0;
-    if (aCover !== bCover) return bCover - aCover;
-
-    const ao = typeof a.sortOrder === "number" ? a.sortOrder : 9999;
-    const bo = typeof b.sortOrder === "number" ? b.sortOrder : 9999;
-    if (ao !== bo) return ao - bo;
-
-    return 0;
-  });
+images { isCover sortOrder imageUrl thumbnailUrl } } } }`;
+const INCREMENT_VIEW = gql`mutation IncrementListingView($listingId:ID!){ incrementListingView(listingId:$listingId) }`;
+type Sort = "newest" | "price_asc" | "price_desc";
+type Image = { isCover?: boolean; sortOrder?: number; imageUrl?: string; thumbnailUrl?: string };
+type Listing = { id:string; title:string; price?:number|string; currency?:string; city?:string; region?:string; country?:string; isFeatured?:boolean; createdAt?:string; attributeValues?:ListingAttribute[]; images?:Image[] };
+type Category = { id:string; name:string; slug:string };
+function mediaUrl(raw?:string) {
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const env = import.meta.env;
+  const base = String(env.VITE_MEDIA_BASE_URL || env.VITE_BACKEND_URL || env.VITE_API_BASE_URL || String(env.VITE_GRAPHQL_URL || "").replace(/\/graphql\/?$/i, "") || "");
+  let path = raw.startsWith("/") ? raw : `/${raw}`;
+  if (!/^\/(media|uploads|static)\//.test(path)) path = `/media${path}`;
+  return base && /^https?:\/\//i.test(base) ? `${base.replace(/\/+$/, "")}${path}` : path;
 }
-
-function pickCover(images: ListingImage[] = []) {
-  const first = sortImages(images)[0];
-  const raw = (first?.thumbnailUrl || first?.imageUrl || "").trim();
-  return raw ? safeAbsUrl(raw) : "";
+function money(value?:number|string,currency="USD") {
+  if (value == null) return "Price on request";
+  const n=Number(value); if (!Number.isFinite(n)) return String(value);
+  try { return new Intl.NumberFormat(undefined,{style:"currency",currency,currencyDisplay:"code",minimumFractionDigits:0,maximumFractionDigits:2}).format(n); } catch { return `${currency} ${n.toLocaleString()}`; }
 }
-
-function money(n: number, currency = "USD") {
-  const val = Number.isFinite(n) ? n : 0;
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: "currency",
-      currency,
-      maximumFractionDigits: 0,
-    }).format(val);
-  } catch {
-    return `${val.toLocaleString()} ${currency}`;
-  }
-}
-
 export default function ListingsPage() {
-  const nav = useNavigate();
-  const [sp, setSp] = useSearchParams();
-
-  // URL state
-  const q = sp.get("q") ?? "";
-  const region = sp.get("region") ?? "";
-  const city = sp.get("city") ?? "";
-  const featuredOnly = (sp.get("featuredOnly") ?? "0") === "1";
-
-  const yearMin = Number(sp.get("yearMin") ?? "2000");
-  const yearMax = Number(sp.get("yearMax") ?? "2026");
-  const priceMin = Number(sp.get("priceMin") ?? "0");
-  const priceMax = Number(sp.get("priceMax") ?? "200000");
-
-  const page = Math.max(1, Number(sp.get("page") ?? "1"));
-  const limit = 12;
-  const offset = (page - 1) * limit;
-
-  const [drawerOpen, setDrawerOpen] = useState(false);
-
-  function updateParams(
-    next: Record<string, string | number | boolean | null | undefined>
-  ) {
-    const nextSp = new URLSearchParams(sp);
-
-    Object.entries(next).forEach(([k, v]) => {
-      const isBadNumber = typeof v === "number" && Number.isNaN(v);
-      if (v === null || v === undefined || v === "" || isBadNumber) nextSp.delete(k);
-      else nextSp.set(k, String(v));
-    });
-
-    setSp(nextSp, { replace: true });
+  const navigate=useNavigate();
+  const [sp,setSp]=useSearchParams();
+  const [drawerOpen,setDrawerOpen]=useState(false);
+  const [searchInput,setSearchInput]=useState(sp.get("q") || "");
+  const [layout,setLayout]=useState<"grid"|"list">("grid");
+  const q=sp.get("q")||"", category=sp.get("category")||"", priceMin=sp.get("priceMin")||"", priceMax=sp.get("priceMax")||"";
+  const featuredOnly=sp.get("featuredOnly")==="1";
+  const sort:Sort = (["newest","price_asc","price_desc"].includes(sp.get("sort")||"" ) ? sp.get("sort") : "newest") as Sort;
+  const page=Math.max(1,Number(sp.get("page")||"1")||1), limit=12;
+  useEffect(()=>setSearchInput(q),[q]);
+  function update(next:Record<string,string|number|boolean|null>) {
+    const params=new URLSearchParams(sp);
+    for (const [key,val] of Object.entries(next)) {
+      if (val==null || val==="" || val===false || val===0) params.delete(key);
+      else params.set(key,String(val));
+    }
+    setSp(params,{replace:true});
   }
-
-  const resetFilters = () => {
-    updateParams({
-      q: "",
-      region: "",
-      city: "",
-      featuredOnly: 0,
-      yearMin: 2000,
-      yearMax: 2026,
-      priceMin: 0,
-      priceMax: 200000,
-      page: 1,
-    });
-  };
-
-  const filters = useMemo(
-    () => ({
-      q: q || null,
-      region: region || null,
-      city: city || null,
-      featuredOnly: featuredOnly ? true : null,
-      yearMin,
-      yearMax,
-      priceMin,
-      priceMax,
-    }),
-    [q, region, city, featuredOnly, yearMin, yearMax, priceMin, priceMax]
-  );
-
-  const [{ data, fetching, error }] = useQuery({
-    query: LISTINGS_PAGE_QUERY,
-    variables: { filters, pagination: { limit, offset } },
-    requestPolicy: "cache-and-network",
-  });
-
-  const pageData = (data as any)?.listingsPage;
-  const results: any[] = pageData?.results ?? [];
-  const total = pageData?.totalCount ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / limit));
-
-  const activeChips = useMemo(() => {
-    const chips: Array<{ k: string; label: string }> = [];
-    if (q) chips.push({ k: "q", label: `Search: ${q}` });
-    if (region) chips.push({ k: "region", label: `Region: ${region}` });
-    if (city) chips.push({ k: "city", label: `City: ${city}` });
-    if (featuredOnly) chips.push({ k: "featuredOnly", label: "Featured" });
-    if (yearMin !== 2000 || yearMax !== 2026)
-      chips.push({ k: "year", label: `Year: ${yearMin}–${yearMax}` });
-    if (priceMin !== 0 || priceMax !== 200000)
-      chips.push({ k: "price", label: `Price: ${money(priceMin)}–${money(priceMax)}` });
-    return chips;
-  }, [q, region, city, featuredOnly, yearMin, yearMax, priceMin, priceMax]);
-
-  const Filters = (
-    <Stack spacing={2} sx={{ p: 2 }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Typography sx={{ color: TEXT_MAIN, fontWeight: 900 }}>Filters</Typography>
-        <Button
-          size="small"
-          onClick={resetFilters}
-          sx={{ color: TEXT_MID, textTransform: "none", fontWeight: 800 }}
-        >
-          Reset
-        </Button>
-      </Stack>
-
-      <Divider sx={{ borderColor: BORDER }} />
-
-      <TextField
-        label="Region"
-        value={region}
-        onChange={(e) => updateParams({ region: e.target.value, page: 1 })}
-        fullWidth
-      />
-      <TextField
-        label="City"
-        value={city}
-        onChange={(e) => updateParams({ city: e.target.value, page: 1 })}
-        fullWidth
-      />
-
+  const filters=useMemo(()=>{
+    const f:Record<string,unknown>={};
+    if(q.trim())f.q=q.trim();
+    if(category)f.categorySlug=category;
+    if(featuredOnly)f.featuredOnly=true;
+    if(priceMin)f.priceMin=Number(priceMin);
+    if(priceMax)f.priceMax=Number(priceMax);
+    return f;
+  },[q,category,featuredOnly,priceMin,priceMax]);
+  const [{data,fetching,error}]=useQuery({query:LISTINGS_QUERY,variables:{filters,pagination:{limit,offset:(page-1)*limit}},requestPolicy:"cache-and-network"});
+  const [{data:categoryData}]=useQuery({query:CATEGORIES_QUERY});
+  const [,incrementView]=useMutation(INCREMENT_VIEW);
+  const categories:Category[]=categoryData?.categories||[];
+  const total=Number(data?.listingsPage?.totalCount||0);
+  const items=useMemo(()=>{
+    const arr:Listing[]=[...(data?.listingsPage?.results||[])];
+    if(sort==="price_asc")arr.sort((a,b)=>Number(a.price||0)-Number(b.price||0));
+    if(sort==="price_desc")arr.sort((a,b)=>Number(b.price||0)-Number(a.price||0));
+    if(sort==="newest")arr.sort((a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||"")));
+    return arr;
+  },[data,sort]);
+  function search(e:FormEvent<HTMLFormElement>){e.preventDefault();update({q:searchInput.trim(),page:1});}
+  function openListing(id:string){incrementView({listingId:id}).catch(()=>{});navigate(`/listing/${id}`);}
+  const filterControls=(
+    <Stack spacing={2} sx={{p:2}}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between"><Typography sx={{fontWeight:700,color:INK}}>Filter listings</Typography><Button size="small" onClick={()=>{setSp(new URLSearchParams(),{replace:true});setSearchInput("");}}>Clear all</Button></Stack>
+      <Divider />
       <Box>
-        <Typography sx={{ color: TEXT_MAIN, fontWeight: 800, mb: 1 }}>Year</Typography>
-        <Slider
-          value={[yearMin, yearMax]}
-          onChange={(_, v) => {
-            const vv = v as number[];
-            updateParams({ yearMin: vv[0], yearMax: vv[1], page: 1 });
-          }}
-          min={1990}
-          max={2026}
-          step={1}
-          valueLabelDisplay="auto"
+        <Typography sx={{fontWeight:700,color:INK,mb:1.5,fontSize:14}}>
+          Categories
+        </Typography>
+
+        <MarketplaceCategoryFilter
+          categories={categories}
+          selected={category}
+          onSelect={(slug) => update({category:slug,page:1})}
         />
       </Box>
 
-      <Box>
-        <Typography sx={{ color: TEXT_MAIN, fontWeight: 800, mb: 1 }}>Price</Typography>
-        <Slider
-          value={[priceMin, priceMax]}
-          onChange={(_, v) => {
-            const vv = v as number[];
-            updateParams({ priceMin: vv[0], priceMax: vv[1], page: 1 });
-          }}
-          min={0}
-          max={200000}
-          step={1000}
-          valueLabelDisplay="auto"
-        />
-      </Box>
+      <Divider />
+      <Box><Typography sx={{fontWeight:600,color:INK,mb:1.5,fontSize:14}}>Price range</Typography><Stack direction="row" spacing={1}><TextField size="small" label="Min" type="number" inputProps={{min:0}} value={priceMin} onChange={e=>update({priceMin:e.target.value,page:1})}/><TextField size="small" label="Max" type="number" inputProps={{min:0}} value={priceMax} onChange={e=>update({priceMax:e.target.value,page:1})}/></Stack></Box>
+      <Divider />
+      <FormControlLabel control={<Checkbox checked={featuredOnly} onChange={e=>update({featuredOnly:e.target.checked?"1":"",page:1})} sx={{color:GOLD,"&.Mui-checked":{color:GOLD}}}/>} label="Featured listings only" sx={{"& .MuiTypography-root":{fontSize:14,color:INK}}}/>
 
-      <FormControlLabel
-        control={
-          <Switch
-            checked={featuredOnly}
-            onChange={(e) =>
-              updateParams({ featuredOnly: e.target.checked ? 1 : 0, page: 1 })
-            }
-          />
-        }
-        label={<Typography sx={{ color: TEXT_MID, fontWeight: 700 }}>Featured only</Typography>}
-      />
     </Stack>
   );
-
-  return (
-    <Box sx={{ px: { xs: 1.25, md: 3 }, py: { xs: 2, md: 3 } }}>
-      <Card sx={{ bgcolor: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 3 }}>
-        <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-          <Stack spacing={1.25}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
-              <Typography sx={{ color: TEXT_MAIN, fontWeight: 1000, fontSize: { xs: 18, md: 20 } }}>
-                Listings
-              </Typography>
-
-              <Button
-                onClick={() => setDrawerOpen(true)}
-                startIcon={<TuneRoundedIcon />}
-                sx={{
-                  display: { xs: "inline-flex", md: "none" },
-                  textTransform: "none",
-                  fontWeight: 900,
-                  color: TEXT_MAIN,
-                  border: `1px solid ${BORDER}`,
-                  borderRadius: 2,
-                }}
-              >
-                Filters
-              </Button>
-            </Stack>
-
-            <TextField
-              value={q}
-              onChange={(e) => updateParams({ q: e.target.value, page: 1 })}
-              placeholder="Search make, model, keyword…"
-              fullWidth
-              InputProps={{
-                startAdornment: (
-                  <Box sx={{ mr: 1, display: "inline-flex", color: TEXT_MID }}>
-                    <SearchRoundedIcon fontSize="small" />
-                  </Box>
-                ),
-                endAdornment: q ? (
-                  <IconButton onClick={() => updateParams({ q: "", page: 1 })} size="small">
-                    <ClearRoundedIcon fontSize="small" />
-                  </IconButton>
-                ) : null,
-              }}
-            />
-
-            {activeChips.length > 0 && (
-              <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
-                {activeChips.map((c) => (
-                  <Chip
-                    key={c.k}
-                    label={c.label}
-                    sx={{
-                      bgcolor: "rgba(255,255,255,0.06)",
-                      border: `1px solid ${BORDER}`,
-                      color: TEXT_MAIN,
-                      fontWeight: 800,
-                    }}
-                  />
-                ))}
-                <Button
-                  onClick={resetFilters}
-                  size="small"
-                  sx={{ textTransform: "none", fontWeight: 900, color: GOLD }}
-                >
-                  Clear all
-                </Button>
-              </Stack>
-            )}
-          </Stack>
-        </CardContent>
-      </Card>
-
-      <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ mt: 2 }}>
-        <Card
+  return <Box sx={{bgcolor:"#FFFFFF",minHeight:"100vh",pb:6}}>
+    {/* MAKUTANONI_COMMERCIAL_EXPLORE_V1 */}
+    <Box
+      sx={{
+        bgcolor:"#F7F7F7",
+        borderBottom:"1px solid #E5E5E5",
+      }}
+    >
+      <Container maxWidth="lg" sx={{py:{xs:2.5,md:3.5}}}>
+        <Typography
+          component="h1"
           sx={{
-            display: { xs: "none", md: "block" },
-            width: 320,
-            flexShrink: 0,
-            bgcolor: CARD_BG,
-            border: `1px solid ${BORDER}`,
-            borderRadius: 3,
-            height: "fit-content",
-            position: "sticky",
-            top: 88,
+            fontSize:{xs:25,md:34},
+            fontWeight:700,
+            letterSpacing:"-0.035em",
+            color:INK,
+            lineHeight:1.2,
           }}
         >
-          {Filters}
-        </Card>
+          Explore marketplace
+        </Typography>
 
-        <Box sx={{ flex: 1 }}>
-          {error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {(error as any).message}
-            </Alert>
-          )}
+        <Typography sx={{color:MUTED,fontSize:14,mt:1,mb:2.5}}>
+          Discover vehicles, machinery and more.
+        </Typography>
 
-          <Typography variant="body2" sx={{ color: TEXT_MID, mb: 1 }}>
-            {fetching ? "Loading…" : `${total} result${total === 1 ? "" : "s"}`}
-          </Typography>
+        <Box
+          component="form"
+          onSubmit={search}
+          sx={{
+            display:"flex",
+            gap:1,
+            maxWidth:760,
+            alignItems:"stretch",
+          }}
+        >
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="What are you looking for?"
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchRoundedIcon sx={{color:MUTED,fontSize:22}} />
+                </InputAdornment>
+              ),
+            }}
+            value={searchInput}
+            onChange={e=>setSearchInput(e.target.value)}
+            inputProps={{"aria-label":"Search marketplace"}}
+            sx={{
+              bgcolor:"#FFFFFF",
+              "& .MuiOutlinedInput-root":{
+                borderRadius:"10px",
+              },
+            }}
+          />
 
-          <Grid container spacing={2}>
-            {(fetching ? Array.from({ length: 8 }) : results).map((it: any, idx: number) => {
-              const images: ListingImage[] = fetching ? [] : (it?.images ?? []);
-              const cover = fetching ? "" : pickCover(images);
-              const title =
-                it?.title ||
-                `${it?.year ?? ""} ${it?.make ?? ""} ${it?.model ?? ""}`.trim() ||
-                "Listing";
-
-              return (
-                // ✅ MUI v7 Grid API: use `size={{...}}` (no `item`, no `xs/sm/lg` props)
-                <Grid size={{ xs: 12, sm: 6, lg: 4 }} key={fetching ? idx : it.id}>
-                  <Card
-                    sx={{
-                      bgcolor: CARD_BG,
-                      border: `1px solid ${BORDER}`,
-                      borderRadius: 3,
-                      overflow: "hidden",
-                      cursor: fetching ? "default" : "pointer",
-                      transition: "transform 160ms ease, border-color 160ms ease",
-                      "&:hover": {
-                        transform: fetching ? "none" : "translateY(-2px)",
-                        borderColor: fetching ? BORDER : "rgba(201,162,77,0.45)",
-                      },
-                    }}
-                    onClick={() => {
-                      if (fetching) return;
-                      nav(`/listing/${it.id}`);
-                    }}
-                  >
-                    {fetching ? (
-                      <Skeleton variant="rectangular" height={180} />
-                    ) : (
-                      <Box
-                        sx={{
-                          height: 180,
-                          bgcolor: "rgba(0,0,0,0.25)",
-                          backgroundImage: cover ? `url(${cover})` : "none",
-                          backgroundSize: "cover",
-                          backgroundPosition: "center",
-                        }}
-                      />
-                    )}
-
-                    <CardContent sx={{ p: 2 }}>
-                      {fetching ? (
-                        <>
-                          <Skeleton width="70%" />
-                          <Skeleton width="45%" />
-                          <Skeleton width="60%" />
-                        </>
-                      ) : (
-                        <Stack spacing={0.6}>
-                          <Typography sx={{ color: TEXT_MAIN, fontWeight: 1000 }}>{title}</Typography>
-
-                          <Typography sx={{ color: GOLD, fontWeight: 1000 }}>
-                            {money(Number(it.price ?? 0), it.currency || "USD")}
-                          </Typography>
-
-                          <Typography variant="body2" sx={{ color: TEXT_MID }}>
-                            {it.city || it.region ? `${it.city ? it.city + ", " : ""}${it.region || ""}` : "—"}
-                          </Typography>
-
-                          <Stack direction="row" justifyContent="space-between" alignItems="center" mt={0.5}>
-                            {it.isFeatured ? (
-                              <Chip
-                                label="Featured"
-                                size="small"
-                                sx={{
-                                  bgcolor: "rgba(201,162,77,0.12)",
-                                  border: "1px solid rgba(201,162,77,0.25)",
-                                  color: TEXT_MAIN,
-                                  fontWeight: 900,
-                                }}
-                              />
-                            ) : (
-                              <Box />
-                            )}
-                            <ArrowForwardRoundedIcon sx={{ color: TEXT_MID }} />
-                          </Stack>
-                        </Stack>
-                      )}
-                    </CardContent>
-                  </Card>
-                </Grid>
-              );
-            })}
-          </Grid>
-
-          <Stack direction="row" justifyContent="center" sx={{ mt: 3 }}>
-            <Pagination
-              count={totalPages}
-              page={Math.min(page, totalPages)}
-              onChange={(_, p) => updateParams({ page: p })}
-              color="primary"
-              shape="rounded"
-            />
-          </Stack>
+          <Button
+            type="submit"
+            variant="contained"
+            disableElevation
+            sx={{
+              bgcolor:INK,
+              color:"#FFFFFF",
+              borderRadius:"10px",
+              px:{xs:2,md:3},
+              flexShrink:0,
+              textTransform:"none",
+              boxShadow:"none",
+              "&:hover":{bgcolor:"#333333"},
+            }}
+          >
+            Search
+          </Button>
         </Box>
+      </Container>
+    </Box>
+
+    <Container maxWidth="lg" sx={{pt:3}}>
+
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{display:{xs:"flex",md:"none"},mb:2}}
+      >
+        <Button
+          variant="outlined"
+          startIcon={<TuneRoundedIcon/>}
+          onClick={()=>setDrawerOpen(true)}
+          sx={{
+            color:INK,
+            borderColor:"#DDDDDD",
+            borderRadius:"10px",
+            textTransform:"none",
+          }}
+        >
+          Filters
+        </Button>
+
+        {category && (
+          <Button
+            size="small"
+            onClick={()=>update({category:"",page:1})}
+            sx={{color:MUTED,textTransform:"none"}}
+          >
+            {categories.find(c=>c.slug===category)?.name || "Category"} ×
+          </Button>
+        )}
       </Stack>
 
-      <Drawer
-        anchor="right"
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        PaperProps={{
-          sx: {
-            width: "88vw",
-            maxWidth: 360,
-            bgcolor: "#1A1F27",
-            color: TEXT_MAIN,
-            borderLeft: `1px solid ${BORDER}`,
-          },
-        }}
-      >
-        {Filters}
-      </Drawer>
-    </Box>
-  );
+      <Box sx={{display:"grid",gridTemplateColumns:{xs:"minmax(0,1fr)",md:"240px minmax(0,1fr)"},gap:3,alignItems:"start"}}>
+        <Box sx={{display:{xs:"none",md:"block"},bgcolor:"white",border:`1px solid ${BORDER}`,borderRadius:"12px",position:"sticky",top:85,maxHeight:"calc(100vh - 105px)",overflowY:"auto"}}>{filterControls}</Box>
+        <Box sx={{minWidth:0}}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1.5} sx={{mb:2}}>
+            <Box><Typography sx={{fontSize:{xs:19,md:22},fontWeight:650,color:INK}}>Available listings</Typography><Typography sx={{fontSize:13,color:MUTED}}>{fetching&&!data?"Loading…":`${total} listings found`}</Typography></Box>
+            <Stack direction="row" spacing={1} alignItems="center"><Select size="small" value={sort} onChange={e=>update({sort:e.target.value,page:1})} sx={{fontSize:13,minWidth:145,bgcolor:"white"}}><MenuItem value="newest">Newest first</MenuItem><MenuItem value="price_asc">Price: Low to high</MenuItem><MenuItem value="price_desc">Price: High to low</MenuItem></Select><IconButton aria-label="Grid view"
+                  aria-pressed={layout==="grid"}
+                  onClick={()=>setLayout("grid")}
+                  sx={{
+                    color:layout==="grid"?INK:MUTED,
+                    bgcolor:layout==="grid"?"#EEEEEE":"transparent",
+                    borderRadius:"8px",
+                  }}><GridViewRoundedIcon/></IconButton><IconButton aria-label="List view"
+                  aria-pressed={layout==="list"}
+                  onClick={()=>setLayout("list")}
+                  sx={{
+                    color:layout==="list"?INK:MUTED,
+                    bgcolor:layout==="list"?"#EEEEEE":"transparent",
+                    borderRadius:"8px",
+                  }}><ViewListRoundedIcon/></IconButton></Stack>
+          </Stack>
+          {error&&<Alert severity="error" sx={{mb:2}}>{friendlyGraphQLErrorMessage(error.message)}</Alert>}
+          {fetching&&!data&&<Stack alignItems="center" sx={{py:7}}><CircularProgress/></Stack>}
+          {!fetching&&items.length===0&&<Box sx={{bgcolor:"white",border:`1px solid ${BORDER}`,borderRadius:"12px",p:5,textAlign:"center"}}><Typography sx={{fontWeight:600,color:INK}}>No listings match your search.</Typography><Button onClick={()=>setSp(new URLSearchParams())}>Clear filters</Button></Box>}
+          <Box sx={{display:"grid",gridTemplateColumns:layout==="list"?"1fr":{xs:"repeat(2,minmax(0,1fr))",lg:"repeat(3,minmax(0,1fr))"},gap:{xs:1.25,sm:2}}}>
+            {items.map(it => {
+              const photos = [...(it.images || [])].sort(
+                (a, b) => Number(Boolean(b.isCover)) -
+                  Number(Boolean(a.isCover)) ||
+                  (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+              );
+
+              const cover = photos.find(
+                photo => photo.imageUrl || photo.thumbnailUrl
+              );
+
+              return (
+                <MakutanoniProductCard
+                  key={it.id}
+                  title={it.title}
+                  price={money(it.price, it.currency || "USD")}
+                  location={[it.city, it.region].filter(Boolean).join(", ")}
+                  image={mediaUrl(cover?.thumbnailUrl || cover?.imageUrl)}
+                  featured={Boolean(it.isFeatured)}
+                  specs={listingSpecs(it.attributeValues)}
+                  horizontal={layout === "list"}
+                  onClick={() => openListing(String(it.id))}
+                />
+              );
+            })}
+          </Box>
+          {total>limit&&<Stack alignItems="center" sx={{mt:4}}><Pagination count={Math.ceil(total/limit)} page={page} onChange={(_,p)=>update({page:p})} shape="rounded"/></Stack>}
+          <Box sx={{mt:4}}><AdBanner/></Box>
+        </Box>
+      </Box>
+    </Container>
+    <Drawer anchor="right" open={drawerOpen} onClose={()=>setDrawerOpen(false)} PaperProps={{sx:{width:"90vw",maxWidth:380,borderRadius:"16px 0 0 16px"}}}>{filterControls}<Button onClick={()=>setDrawerOpen(false)} variant="contained"
+        disableElevation
+        sx={{
+          mx:2,
+          mb:3,
+          py:1.25,
+          bgcolor:INK,
+          color:"white",
+          borderRadius:"10px",
+          "&:hover":{bgcolor:"#333333"},
+        }}>Show results</Button></Drawer>
+  </Box>;
 }

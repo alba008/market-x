@@ -1,15 +1,33 @@
 import { gql } from "urql";
 
+/**
+ * ✅ Public catalog
+ */
 export const CATEGORIES_QUERY = gql`
-  query Categories {
-    categories {
+query Categories {
+  categories {
+    id
+    name
+    slug
+    icon
+    isActive
+    sortOrder
+    subcategories {
       id
       name
       slug
+      icon
+      isActive
+      sortOrder
     }
   }
+}
 `;
 
+/**
+ * ✅ Only keep this if your backend still has categoryAttributes(categorySlug)
+ * If it errors, remove its usage on the frontend for now.
+ */
 export const CATEGORY_ATTRIBUTES_QUERY = gql`
   query CategoryAttributes($categorySlug: String!) {
     categoryAttributes(categorySlug: $categorySlug) {
@@ -25,9 +43,14 @@ export const CATEGORY_ATTRIBUTES_QUERY = gql`
   }
 `;
 
-export const LISTINGS_PAGE_V2_QUERY = gql`
-  query ListingsPageV2($filters: ListingsV2FilterInput, $pagination: PaginationInput) {
-    listingsPageV2(filters: $filters, pagination: $pagination) {
+/**
+ * ✅ NEW: listingsPage (not listingsPageV2)
+ * ✅ NEW: ListingsFilterInput (not ListingsV2FilterInput)
+ * ✅ Removed: category + attributeValues (because V1 CarListingType doesn't have them)
+ */
+export const LISTINGS_PAGE_QUERY = gql`
+  query ListingsPage($filters: ListingsFilterInput, $pagination: PaginationInput) {
+    listingsPage(filters: $filters, pagination: $pagination) {
       totalCount
       pageInfo {
         limit
@@ -44,17 +67,25 @@ export const LISTINGS_PAGE_V2_QUERY = gql`
         city
         region
         country
+        status
         isFeatured
         createdAt
 
-        category { name slug }
-        dealer { dealershipName phone whatsapp city region country }
+        dealer {
+          dealershipName
+          phone
+          whatsapp
+          city
+          region
+          country
+        }
 
-        images { id isCover imageUrl thumbnailUrl }
-
-        attributeValues {
-          attribute { key label dataType }
-          value
+        images {
+          id
+          isCover
+          sortOrder
+          imageUrl
+          thumbnailUrl
         }
 
         isFavorited
@@ -63,8 +94,63 @@ export const LISTINGS_PAGE_V2_QUERY = gql`
   }
 `;
 
-export const TOGGLE_FAVORITE_V2_MUTATION = gql`
-  mutation ToggleFavoriteV2($listingId: ID!) {
-    toggleFavoriteV2(listingId: $listingId)
+/**
+ * ✅ NEW: toggleFavorite (not toggleFavoriteV2)
+ */
+export const TOGGLE_FAVORITE_MUTATION = gql`
+  mutation ToggleFavorite($listingId: ID!) {
+    toggleFavorite(listingId: $listingId)
+  }
+`;
+
+/**
+ * ✅ Listing detail query for your ListingDetailPage
+ */
+export const LISTING_QUERY = gql`
+  query Listing($listingId: ID!) {
+    listing(listingId: $listingId) {
+      id
+      title
+      slug
+      description
+      price
+      currency
+      city
+      region
+      country
+      status
+      isFeatured
+      createdAt
+
+      dealer {
+        dealershipName
+        phone
+        whatsapp
+        city
+        region
+        country
+      }
+
+      images {
+        id
+        isCover
+        sortOrder
+        imageUrl
+        thumbnailUrl
+      }
+
+      isFavorited
+    }
+  }
+`;
+
+
+export const MARKET_META_QUERY = /* GraphQL */ `
+  query MarketMeta {
+    marketMeta {
+      currencies { value label }
+      fuelTypes { value label }
+      transmissions { value label }
+    }
   }
 `;

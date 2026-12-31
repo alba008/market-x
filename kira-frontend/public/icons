@@ -1,0 +1,9 @@
+
+magick icon-master.png -resize 16x16  public/favicon-16x16.png
+magick icon-master.png -resize 32x32  public/favicon-32x32.png
+magick icon-master.png -resize 180x180 public/apple-touch-icon.png
+magick icon-master.png -resize 192x192 public/icon-192.png
+magick icon-master.png -resize 512x512 public/icon-512.png
+
+# create favicon.ico with multiple sizes (best)
+magick icon-master.png -define icon:auto-resize=16,32,48 public/favicon.ico
