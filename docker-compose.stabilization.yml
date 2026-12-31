@@ -1,0 +1,10 @@
+services:
+  backend:
+    image: market-x-backend:stabilization-candidate-v1
+    volumes:
+      - type: bind
+        source: /var/www/makutanoni-frontend
+        target: /run/makutanoni-frontend
+        read_only: true
+        bind:
+          create_host_path: false

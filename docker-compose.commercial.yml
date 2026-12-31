@@ -1,0 +1,3 @@
+services:
+  backend:
+    image: market-x-backend:commercial-candidate-v1

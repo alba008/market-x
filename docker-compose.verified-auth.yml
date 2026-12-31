@@ -1,0 +1,8 @@
+services:
+  backend:
+    image: market-x-backend:verified-auth-candidate-v4
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Required}
+      MAKUTANONI_JWT_SIGNING_KEY: ${MAKUTANONI_JWT_SIGNING_KEY:?Required}
+      MAKUTANONI_ADMIN_NOTIFICATION_EMAIL: ${MAKUTANONI_ADMIN_NOTIFICATION_EMAIL:?Required}
+      MAKUTANONI_TRUSTED_PROXY_IPS: ${MAKUTANONI_TRUSTED_PROXY_IPS:-}

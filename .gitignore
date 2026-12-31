@@ -32,3 +32,6 @@ pnpm-debug.log*
 kira-frontend/dist/
 kira-frontend/.vite/
 .DS_Store
+
+!.env.example
+!kira-frontend/.env.example
