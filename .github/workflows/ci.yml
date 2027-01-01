@@ -1,0 +1,34 @@
+name: CI
+on:
+  push:
+    branches: [main, ci-cd]
+  pull_request:
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kira-frontend
+    env:
+      VITE_GRAPHQL_URL: https://api.makutanoni.com/graphql/
+      VITE_API_BASE_URL: https://api.makutanoni.com
+      VITE_MEDIA_BASE_URL: https://api.makutanoni.com/media/
+      VITE_API_ORIGIN: https://api.makutanoni.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: kira-frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t market-x-backend:ci ./kira-bend
+      - run: |
+          SK=$(python3 -c 'import secrets;print(secrets.token_urlsafe(64))')
+          JK=$(python3 -c 'import secrets;print(secrets.token_urlsafe(64))')
+          docker run --rm --network none -e DJANGO_SECRET_KEY="$SK" -e MAKUTANONI_JWT_SIGNING_KEY="$JK" -e DATABASE_URL=sqlite:////tmp/test.db -e ALLOWED_HOSTS=localhost market-x-backend:ci python manage.py check
